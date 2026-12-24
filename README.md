@@ -1,4 +1,4 @@
-# S3 to Excel | v0.2 for Windows
+# S3 to Excel | v0.3 for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -32,7 +32,7 @@ Already working in the source project? You can use the **bin** folder containing
 
 ## 3. Import from S3
 
-The ribbon needs a real S3 connection. The example path below is a placeholder. Ask the person who manages the test bucket to upload a copy of `samples/initial.csv` as `sales.csv` and provide the exact path, region, and an approved way to access it. Use synthetic data only. The v0.2 multi-file test uses a local S3 simulator. Verify your bucket permissions before a live import.
+The ribbon needs a real S3 connection. The example path below is a placeholder. Ask the person who manages the test bucket to upload a copy of `samples/initial.csv` as `sales.csv` and provide the exact path, region, and an approved way to access it. Use synthetic data only. The multi-file and folder refresh test uses a local S3 simulator. Verify your bucket permissions before a live import.
 
 ### Enable discovery on the test account
 
@@ -46,6 +46,8 @@ The ribbon needs a real S3 connection. The example path below is a placeholder. 
 1. Start a **blank workbook** and choose **S3 > Import CSVs**. Enter your test access key ID and secret. Include a session token only for temporary credentials. Click **Connect**.
 2. Select your test bucket. Check the region. For the Sydney demo use `ap-southeast-2`. Enter `1/csv/daily-sales/day/year=2026/` in **Folder prefix** to exclude unrelated files such as the root sales.csv. Click **Browse folders**.
 3. Expand the folders using the arrows. Check **year=2026/** to include all three months, or check individual files across folders. **Select all** checks every CSV in the current listing. Check the selection count before continuing.
+   - For a report that picks up new days, click the **name** of a folder such as `year=2026/`, then click **Track selected folder**. This replaces your selection. Check the tracking path below the tree before previewing.
+   - Checking or unchecking a box after tracking switches back to a fixed file list. To track again, select the folder name and click **Track selected folder**.
 4. Click **Preview**. The add-in downloads and checks the whole selection and displays the first 100 combined rows. You can cancel between files. If a file fails, the existing data stays unchanged. Changing the selection clears the preview.
 5. For the generated quarter, expect **92 files, 245,879 rows and 11 columns**. Click **Import into Excel** to write the previewed data. Wait for Excel to finish writing the table. Save as XLSX.
 6. On a separate worksheet, check `=ROWS(S3Sales)` and `=SUM(S3Sales[RevenueMYR])`. The expected quarter total is **RM 22,625,219.26**. Station IDs should keep their leading zeros.
@@ -58,7 +60,12 @@ To generate a synthetic quarter from source, run `python aws-demo/generate_sales
 
 ## 4. Refresh the report
 
-Select the S3Sales worksheet and click **S3 > Refresh from S3**. Check the saved paths before approving. The workbook stores the selected file list in the hidden first row. A folder checkbox selects its current contents. Refresh reads those same paths again and replaces the imported rows. Newly added files require a new selection in a blank workbook. The original single-file workbook format is supported.
+Select the S3Sales worksheet and click **S3 > Refresh from S3**. Check the source before approving. The workbook stores the connection in the hidden first row. Refresh replaces all imported rows, including manual edits.
+
+- **Tracked folder** lists every current CSV under that folder and its subfolders each time you click Refresh. New files appear and deleted files drop out. This requires listing permission. If the listing is empty, fails, or a file fails validation, the existing table stays intact.
+- **Fixed files** reloads the saved paths. This applies to ordinary folder checkboxes, individual files, direct paths and existing v0.1 and v0.2 workbooks. To start tracking, import into a new workbook.
+
+To test tracking, upload just one daily CSV to a separate test folder. Track that folder, preview, import and save. Upload a second day to the same folder. Reopen the workbook and refresh twice. Both days should appear once each.
 
 ### Optional single-file correction test
 
@@ -117,5 +124,5 @@ python tests/run.py --quarter --excel
 - Sales.Excel.dll implements the COM ribbon, dialog and Excel table writes. Sales.Core.dll validates the CSV before writing. A short-lived .NET application domain isolates SDK dependency versions without editing Excel configuration.
 - The pilot accepts UTF-8 CSV with distinct headers, up to 1,000 files, 64 MiB combined, 256 columns, 4 million data cells and 1,048,573 rows. Listings are capped at ten pages. Use a narrower prefix if needed. Downloads run in the background. Excel can pause while writing. One table per workbook, starting at A3. Do not move the table, change its columns, or edit the hidden settings.
 - Columns are matched by name. Missing values stay blank and the preview warns about differing headers. Within each file, the first populated value sets each column to text or decimal. Leading zeros and long numeric identifiers in that first value select text. A later incompatible value stops the refresh. Empty files or changes to the combined column set stop a refresh.
-- Automatic folder rediscovery on refresh, profiles, filters, type overrides, formula preservation, additional formats and the 1 GB target belong to later phases. Table rollback after a write failure is best effort. Save a backup before testing.
+- Profiles, filters, type overrides, formula preservation, additional formats and the 1 GB target belong to later phases. Table rollback after a write failure is best effort. Save a backup before testing.
 - This is a development build. No project license has been chosen. Review dependency notices, signing, deployment and licensing before distribution.
