@@ -1,0 +1,229 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using Extensibility;
+using Microsoft.Office.Core;
+
+[assembly:System.Runtime.CompilerServices.InternalsVisibleTo("PilotTests")]
+namespace Sales {
+    public static class Sheet {
+        public const string Name="S3Sales";
+        public static string[] Headers(dynamic table) {
+            int cols=table.ListColumns.Count;
+            string[] names=new string[cols];
+            for(int i=0;i<cols;i++) names[i]=table.ListColumns[i+1].Name;
+            return names;
+        }
+
+        public static dynamic Create(dynamic book,string path,string region,Data data) {
+            return CreateMany(book,new[]{path},region,data);
+        }
+        public static string[] SavedPaths(dynamic sheet) {
+            string first=Convert.ToString(sheet.Cells[1,1].Value2);
+            string marker=Convert.ToString(sheet.Cells[1,4].Value2);
+            if(marker=="") return new[]{first}; // v0.1
+            int count;
+            if(!marker.StartsWith("files=") || !Int32.TryParse(marker.Substring(6),out count) ||
+               count<1 || count>Reader.MaxFiles) throw new InvalidDataException("Invalid saved file selection.");
+            var paths=new string[count];
+            paths[0]=first;
+            for(int i=1;i<count;i++) paths[i]=Convert.ToString(sheet.Cells[1,4+i].Value2);
+            if(paths.Any(p=>!p.StartsWith("s3://") || p.Split('/').Length<4 || p.Split('/')[2]!=first.Split('/')[2]))
+                throw new InvalidDataException("The saved paths must refer to one bucket.");
+            return paths;
+        }
+        public static dynamic CreateMany(dynamic book,string[] paths,string region,Data data) {
+            if(book.ReadOnly || book.ProtectStructure) throw new InvalidDataException("Use a writable workbook.");
+            foreach(dynamic ws in book.Worksheets)
+                foreach(dynamic tbl in ws.ListObjects)
+                    if(String.Equals((string)tbl.Name,Name,StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("This workbook already has S3Sales. Refresh it instead.");
+            dynamic sheet=book.Worksheets.Add();
+            try {
+                int cols=data.Headers.Length;
+                sheet.Range["A1:C1"].NumberFormat="@";
+                sheet.Cells[1,1].Value2=paths[0];
+                sheet.Cells[1,4].NumberFormat="@";
+                sheet.Cells[1,4].Value2="files="+paths.Length;
+                if(paths.Length>1) {
+                    var rest=new object[1,paths.Length-1];
+                    for(int i=1;i<paths.Length;i++) rest[0,i-1]=paths[i];
+                    dynamic saved=sheet.Cells[1,5].Resize[1,paths.Length-1];
+                    saved.NumberFormat="@";
+                    saved.Value2=rest;
+                }
+                sheet.Cells[1,2].Value2=region;
+                sheet.Cells[1,3].Value2=String.Concat(data.Numeric.Select(n=>n?"N":"T"));
+                for(int i=0;i<cols;i++) {
+                    sheet.Cells[3,i+1].NumberFormat="@";
+                    sheet.Cells[3,i+1].Value2=data.Headers[i];
+                }
+                dynamic range=sheet.Cells[3,1].Resize[data.Count+1,cols];
+                dynamic table=sheet.ListObjects.Add(1,range,Type.Missing,1);
+                table.Name=Name;
+                table.TableStyle="TableStyleMedium2";
+                if(!Enumerable.SequenceEqual<string>(Headers(table),data.Headers))
+                    throw new InvalidDataException("Excel changed the header names.");
+                Write(table,data);
+                table.Range.Columns.ColumnWidth=20;
+                sheet.Rows[1].Hidden=true;
+                return table;
+            } catch {
+                bool alerts=book.Application.DisplayAlerts;
+                try {book.Application.DisplayAlerts=false;sheet.Delete();}
+                finally {book.Application.DisplayAlerts=alerts;}
+                throw;
+            }
+        }
+        static void Write(dynamic table,Data data) {
+            for(int i=0;i<data.Headers.Length;i++)
+                table.ListColumns[i+1].DataBodyRange.NumberFormat=data.Numeric[i]?"General":"@";
+            // Bound the size of each Excel COM transfer.
+            int step=Math.Max(1,100000/data.Headers.Length);
+            for(int i=0;i<data.Count;i+=step) {
+                int length=Math.Min(step,data.Count-i);
+                var part=new object[length,data.Headers.Length];
+                Array.Copy(data.Values,i*data.Headers.Length,part,0,part.Length);
+                table.DataBodyRange.Cells[i+1,1].Resize[length,data.Headers.Length].Value2=part;
+            }
+            if(!Object.Equals(table.DataBodyRange.HasFormula,false))
+                throw new InvalidDataException("Unexpected formula in imported data.");
+        }
+        public static void Replace(dynamic table,Data data) {
+            dynamic sheet=table.Parent;
+            if(sheet.ProtectContents || sheet.Parent.ReadOnly || table.ShowTotals ||
+               table.Range.Row!=3 || table.Range.Column!=1 ||
+               !Object.Equals(table.DataBodyRange.HasFormula,false) ||
+               !Enumerable.SequenceEqual<string>(Headers(table),data.Headers))
+                throw new InvalidDataException("Expected unmodified pilot table at A3 without totals or formulas.");
+            int oldCount=table.ListRows.Count, cols=data.Headers.Length;
+            if(data.Count>oldCount) {
+                dynamic extra=sheet.Cells[4+oldCount,1].Resize[data.Count-oldCount,cols];
+                if(sheet.Application.WorksheetFunction.CountA(extra)>0 || !Object.Equals(extra.MergeCells,false)) {
+                    extra.Select();
+                    throw new InvalidDataException("Clear the highlighted area before expanding this table.");
+                }
+            }
+            object snapshot=table.DataBodyRange.Value2;
+            try {
+                table.Resize(sheet.Cells[3,1].Resize[data.Count+1,cols]);
+                Write(table,data);
+                if(oldCount>data.Count) sheet.Cells[4+data.Count,1].Resize[oldCount-data.Count,cols].ClearContents();
+            } catch {
+                try {
+                    table.Resize(sheet.Cells[3,1].Resize[oldCount+1,cols]);
+                    table.DataBodyRange.Value2=snapshot;
+                    if(data.Count>oldCount) sheet.Cells[4+oldCount,1].Resize[data.Count-oldCount,cols].ClearContents();
+                } catch {throw new InvalidDataException("Recovery incomplete. Close without saving and reopen the last saved copy.");}
+                throw;
+            }
+        }
+    }
+
+    [ComVisible(true),Guid("2AA89EA9-E601-4EE8-99A9-7419B3834C16"),ProgId("Sales.S3Excel"),
+     ClassInterface(ClassInterfaceType.AutoDispatch)]
+    public sealed class AddIn : IDTExtensibility2, IRibbonExtensibility {
+        dynamic app;
+        Login session;
+        string lastSource;
+        public string GetCustomUI(string id) {
+            return @"<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui'><ribbon><tabs>
+<tab id='s3PilotTab' label='S3'><group id='s3PilotGroup' label='Sales CSV'>
+<button id='s3Read' label='Import CSVs' size='large' imageMso='FileOpen' onAction='ImportCsv'/>
+<button id='s3Update' label='Refresh from S3' size='large' imageMso='RefreshAll' onAction='RefreshCsv'/>
+<button id='s3Forget' label='Forget credentials' onAction='Forget'/>
+</group></tab></tabs></ribbon></customUI>";
+        }
+        public void OnConnection(object application,ext_ConnectMode mode,object instance,ref Array custom){app=application;}
+        public void OnDisconnection(ext_DisconnectMode mode,ref Array custom){session=null;app=null;}
+        public void OnStartupComplete(ref Array custom){}
+        public void OnAddInsUpdate(ref Array custom){}
+        public void OnBeginShutdown(ref Array custom){session=null;}
+        public void Forget(IRibbonControl control){session=null;lastSource=null;}
+        public void ImportCsv(IRibbonControl control){Run(false);}
+        public void RefreshCsv(IRibbonControl control){Run(true);}
+
+        void Run(bool refresh) {
+            string path="";
+            string stage="opening the workbook";
+            try {
+                dynamic book=app.ActiveWorkbook;
+                if(book==null) throw new InvalidDataException("Open a workbook first.");
+                dynamic table=null;
+                string region="";
+                string[] headers=null;
+                bool[] numeric=null;
+                stage="opening the connection dialog";
+                if(!refresh) {
+                    using(var picker=new SourcePicker()) {
+                        if(picker.ShowDialog()!=DialogResult.OK) return;
+                        var paths=picker.Sources;
+                        path=paths[0];
+                        region=picker.RegionCode;
+                        var credentials=picker.Credentials;
+                        var imported=picker.Ready;
+                        stage="creating the Excel table";
+                        Sheet.CreateMany(book,paths,region,imported);
+                        session=credentials;
+                        lastSource=region+"|"+String.Join("\n",paths);
+                    }
+                    return;
+                }
+                dynamic ws=app.ActiveSheet;
+                foreach(dynamic t in ws.ListObjects) if(t.Name==Sheet.Name) table=t;
+                if(table==null) throw new InvalidDataException("Select the S3Sales sheet first.");
+                string[] savedPaths=Sheet.SavedPaths(ws);
+                path=savedPaths[0];
+                region=(string)ws.Cells[1,2].Value2;
+                headers=Sheet.Headers(table);
+                string kinds=(string)ws.Cells[1,3].Value2;
+                numeric=kinds.Select(c=>c=='N').ToArray();
+                string identity=region+"|"+String.Join("\n",savedPaths);
+                bool reuse=session!=null && lastSource==identity;
+                using(var form=new Form { Text="Refresh S3Sales",Width=520,
+                    Height=reuse?235:385,StartPosition=FormStartPosition.CenterScreen,MaximizeBox=false,MinimizeBox=false,
+                    FormBorderStyle=FormBorderStyle.FixedDialog }) {
+                    string[] labels={savedPaths.Length==1?"S3 path":"Selected paths","Region","Access key ID","Secret key","Session token (optional)"};
+                    var boxes=new TextBox[5];
+                    for(int i=0;i<(reuse?2:5);i++) {
+                        form.Controls.Add(new Label{Text=labels[i],Left=16,Top=20+i*46,Width=145});
+                        boxes[i]=new TextBox{Left=161,Top=17+i*46,Width=321,ReadOnly=i<2,UseSystemPasswordChar=i>=2};
+                        form.Controls.Add(boxes[i]);
+                    }
+                    boxes[0].Text=path;boxes[1].Text=region;
+                    if(savedPaths.Length>1) {
+                        boxes[0].Visible=false;
+                        var choices=new ComboBox{Left=161,Top=17,Width=321,DropDownWidth=700,DropDownStyle=ComboBoxStyle.DropDownList};
+                        choices.Items.AddRange(savedPaths);
+                        choices.SelectedIndex=0;
+                        form.Controls.Add(choices);
+                    }
+                    int y=reuse?110:246;
+                    form.Controls.Add(new Label{Left=16,Top=y,Width=470,Height=42,Text="Reload "+savedPaths.Length+" saved file(s) and replace all rows, including manual edits. Confirm the sources are trusted."});
+                    var go=new Button{Text="Refresh",Left=369,Top=y+44,Width=114,DialogResult=DialogResult.OK};
+                    form.Controls.Add(go);form.AcceptButton=go;
+                    if(form.ShowDialog()!=DialogResult.OK) return;
+                    path=boxes[0].Text.Trim();region=boxes[1].Text.Trim();
+                    var login=reuse?session:new Login{Id=boxes[2].Text.Trim(),Secret=boxes[3].Text,Token=boxes[4].Text};
+                    stage="reading the CSV with the S3 library";
+                    var data=Work.Run("Refreshing CSV files",savedPaths.Length,
+                        p=>Reader.FetchMany(savedPaths,region,login,numeric,headers,p));
+                    if(data.DifferentColumns && MessageBox.Show("Column sets differ. Leave missing values blank and continue?",
+                        "Check columns",MessageBoxButtons.OKCancel)!=DialogResult.OK) return;
+                    session=login;lastSource=identity;
+                    stage="refreshing the Excel table";
+                    Sheet.Replace(table,data);
+                }
+            } catch(OperationCanceledException) {return;}
+            catch(InvalidDataException e) {
+                session=null;
+                MessageBox.Show((path.Contains("?")?"CSV":path)+"\n"+e.Message,"S3 import stopped");
+            } catch(Exception e) {
+                session=null;
+                MessageBox.Show("Failed while "+stage+" ("+e.GetType().Name+").","S3 import stopped");
+            }
+        }
+    }
+}
