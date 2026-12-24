@@ -40,15 +40,22 @@ class PilotTests {
             picker.Tree.Nodes[0].Nodes[0].Checked=true;
             Check(picker.RegionCode=="ap-southeast-2" && picker.Sources.Single()=="s3://sales-test/retail/one.csv","picker fills region and exact file path");
             picker.Tree.Nodes[0].Checked=true;
-            Check(picker.Sources.Length==2,"check whole folder");
+            Check(picker.Sources.Length==2 && picker.TrackedFolder==null,"checkbox alone keeps fixed files");
+            Reject(()=>picker.Track(picker.Tree.Nodes[0].Nodes[0]),"Click a folder");
+            picker.Track(picker.Tree.Nodes[0]);
+            Check(picker.TrackedFolder=="s3://sales-test/retail/" && picker.Sources.Length==2,"explicit folder tracking");
             picker.Display(one);
             picker.Tree.Nodes[0].Nodes[0].Checked=false;
-            Check(picker.Sources.Length==1 && picker.Ready==null,"subset change invalidates preview");
+            Check(picker.TrackedFolder==null && picker.Sources.Length==1 && picker.Ready==null,"subset change invalidates preview");
             lists[0].SelectedIndex=0;
             Check(picker.RegionCode=="us-east-1" && picker.Sources.Length==0 && picker.Tree.Nodes.Count==0,"bucket change resets selected file");
         }
         Reject(()=>Reader.FixtureFiles(port,"other-test",""),"s3:ListBucket");
         string check="s3://sales-test/checks/";
+        Reject(()=>Reader.ResolveFolder(check,(b,p)=>new string[0]),"No CSV");
+        Reject(()=>Reader.ResolveFolder(check,(b,p)=>new[]{"checks-other/file.csv"}),"outside");
+        Reject(()=>Reader.ResolveFolder("s3://sales-test/",(b,p)=>new string[0]),"Invalid saved folder");
+        Reject(()=>Reader.ResolveFolder(check,(b,p)=>new string[1001]),"1,000");
         string[] mixed={check+"first.csv",check+"next.csv"};
         var union=Reader.FixtureMany(port,mixed,null,null);
         Check(union.DifferentColumns && union.Values[0,2]==null && (string)union.Values[1,0]=="0002"
@@ -76,6 +83,9 @@ class PilotTests {
                 picker.ShowFiles(files);
                 picker.Tree.Nodes[0].Checked=true;
                 Check(picker.Sources.SequenceEqual(paths),"check all 92 files recursively");
+                picker.Track(picker.Tree.Nodes[0].Nodes[0].Nodes[0].Nodes[0].Nodes[0].Nodes[0]);
+                Check(picker.TrackedFolder.EndsWith("/month=10/") && picker.Sources.Length==31,"track October only");
+                picker.Track(picker.Tree.Nodes[0]);
                 picker.Display(all);
                 Check(picker.Controls.OfType<System.Windows.Forms.DataGridView>().Single().Rows.Count==100,"combined preview sample");
             }
@@ -95,13 +105,31 @@ class PilotTests {
             dynamic sheet=book.Worksheets[1];
             table=sheet.ListObjects[Sheet.Name];
             string[] restored=Sheet.SavedPaths(sheet);
-            Check(restored.SequenceEqual(paths),"saved 92 paths after reopening");
+            Check(Sheet.SavedFolder(sheet)==null && restored.SequenceEqual(paths),"saved 92 paths after reopening");
             string types=sheet.Cells[1,3].Value2;
             string[] names=Sheet.Headers(table);
             var reloaded=Reader.FixtureMany(port,restored,types.Select(c=>c=='N').ToArray(),names);
             Sheet.Replace(table,reloaded);
             double revenue=app.WorksheetFunction.Sum(table.ListColumns[10].DataBodyRange);
             Check(table.ListRows.Count==245879 && Math.Abs(revenue-22625219.26)<0.005,"Excel refresh of all 92 files with exact total to cents");
+            book.Close(false);
+            book=app.Workbooks.Add();
+            string folder="s3://sales-test/1/";
+            var first=new[]{paths[0]};
+            var day=Reader.FixtureMany(port,first,null,null);
+            Sheet.CreateMany(book,first,"us-east-1",day,folder);
+            book.SaveAs(file,51);book.Close(false);book=app.Workbooks.Open(file);
+            sheet=book.Worksheets[1];
+            table=sheet.ListObjects[Sheet.Name];
+            string saved=Sheet.SavedFolder(sheet);
+            Check(saved==folder && table.ListRows.Count==day.Count,"one-day folder report reopened");
+            var current=Reader.ResolveFolder(saved,(b,p)=>Reader.FixtureFiles(port,b,p));
+            Check(current.SequenceEqual(paths),"rediscovered 92 current CSVs");
+            Reject(()=>Sheet.Replace(table,Reader.FixtureMany(port,new[]{first[0],"s3://sales-test/checks/last.csv"},day.Numeric,day.Headers)),"File 2 of 2");
+            Reject(()=>Sheet.Replace(table,Reader.FixtureMany(port,Reader.ResolveFolder(saved,(b,p)=>new string[0]),day.Numeric,day.Headers)),"No CSV");
+            Check(table.ListRows.Count==day.Count,"failed folder reads preserve original rows");
+            Sheet.Replace(table,Reader.FixtureMany(port,current,day.Numeric,day.Headers));
+            Check(table.ListRows.Count==245879 && Math.Abs((double)app.WorksheetFunction.Sum(table.ListColumns[10].DataBodyRange)-22625219.26)<0.005,"tracked refresh expands one day to full quarter");
         } finally {
             try {if(book!=null) book.Close(false);} finally {app.Quit();}
             if(File.Exists(file)) File.Delete(file);
