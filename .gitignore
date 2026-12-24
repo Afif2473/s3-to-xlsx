@@ -1,0 +1,17 @@
+.tools/
+bin/
+*.xlsx
+*.xlsm
+*.user
+*.log
+.env
+.aws/
+__pycache__/
+aws-demo/sales-q4-2026/
+aws-demo/sales-q4-2026.zip
+*.pem
+*.pfx
+*.key
+*.env.*
+*accessKeys*.csv
+credentials*
