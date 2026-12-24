@@ -1,0 +1,10 @@
+{
+    "Version":  "2012-10-17",
+    "Statement":  [
+                      {
+                          "Effect":  "Allow",
+                          "Resource":  "arn:aws:s3:::s3-excel-demo-ce167b9a6bd0/sales.csv",
+                          "Action":  "s3:GetObject"
+                      }
+                  ]
+}
