@@ -34,7 +34,11 @@ namespace Sales {
                 throw new InvalidDataException("The saved paths must refer to one bucket.");
             return paths;
         }
-        public static dynamic CreateMany(dynamic book,string[] paths,string region,Data data) {
+        public static string SavedFolder(dynamic sheet) {
+            if(Convert.ToString(sheet.Cells[1,4].Value2)!="folder=v1") return null;
+            return Convert.ToString(sheet.Cells[1,1].Value2);
+        }
+        public static dynamic CreateMany(dynamic book,string[] paths,string region,Data data,string folder=null) {
             if(book.ReadOnly || book.ProtectStructure) throw new InvalidDataException("Use a writable workbook.");
             foreach(dynamic ws in book.Worksheets)
                 foreach(dynamic tbl in ws.ListObjects)
@@ -44,10 +48,10 @@ namespace Sales {
             try {
                 int cols=data.Headers.Length;
                 sheet.Range["A1:C1"].NumberFormat="@";
-                sheet.Cells[1,1].Value2=paths[0];
+                sheet.Cells[1,1].Value2=folder??paths[0];
                 sheet.Cells[1,4].NumberFormat="@";
-                sheet.Cells[1,4].Value2="files="+paths.Length;
-                if(paths.Length>1) {
+                sheet.Cells[1,4].Value2=folder==null?"files="+paths.Length:"folder=v1";
+                if(folder==null && paths.Length>1) {
                     var rest=new object[1,paths.Length-1];
                     for(int i=1;i<paths.Length;i++) rest[0,i-1]=paths[i];
                     dynamic saved=sheet.Cells[1,5].Resize[1,paths.Length-1];
@@ -165,27 +169,28 @@ namespace Sales {
                         var credentials=picker.Credentials;
                         var imported=picker.Ready;
                         stage="creating the Excel table";
-                        Sheet.CreateMany(book,paths,region,imported);
+                        Sheet.CreateMany(book,paths,region,imported,picker.TrackedFolder);
                         session=credentials;
-                        lastSource=region+"|"+String.Join("\n",paths);
+                        lastSource=region+"|"+(picker.TrackedFolder==null?String.Join("\n",paths):"folder:"+picker.TrackedFolder);
                     }
                     return;
                 }
                 dynamic ws=app.ActiveSheet;
                 foreach(dynamic t in ws.ListObjects) if(t.Name==Sheet.Name) table=t;
                 if(table==null) throw new InvalidDataException("Select the S3Sales sheet first.");
-                string[] savedPaths=Sheet.SavedPaths(ws);
+                string folder=Sheet.SavedFolder(ws);
+                string[] savedPaths=folder==null?Sheet.SavedPaths(ws):new[]{folder};
                 path=savedPaths[0];
                 region=(string)ws.Cells[1,2].Value2;
                 headers=Sheet.Headers(table);
                 string kinds=(string)ws.Cells[1,3].Value2;
                 numeric=kinds.Select(c=>c=='N').ToArray();
-                string identity=region+"|"+String.Join("\n",savedPaths);
+                string identity=region+"|"+(folder==null?String.Join("\n",savedPaths):"folder:"+folder);
                 bool reuse=session!=null && lastSource==identity;
                 using(var form=new Form { Text="Refresh S3Sales",Width=520,
                     Height=reuse?235:385,StartPosition=FormStartPosition.CenterScreen,MaximizeBox=false,MinimizeBox=false,
                     FormBorderStyle=FormBorderStyle.FixedDialog }) {
-                    string[] labels={savedPaths.Length==1?"S3 path":"Selected paths","Region","Access key ID","Secret key","Session token (optional)"};
+                    string[] labels={folder!=null?"Tracked folder":savedPaths.Length==1?"S3 path":"Selected paths","Region","Access key ID","Secret key","Session token (optional)"};
                     var boxes=new TextBox[5];
                     for(int i=0;i<(reuse?2:5);i++) {
                         form.Controls.Add(new Label{Text=labels[i],Left=16,Top=20+i*46,Width=145});
@@ -201,13 +206,16 @@ namespace Sales {
                         form.Controls.Add(choices);
                     }
                     int y=reuse?110:246;
-                    form.Controls.Add(new Label{Left=16,Top=y,Width=470,Height=42,Text="Reload "+savedPaths.Length+" saved file(s) and replace all rows, including manual edits. Confirm the sources are trusted."});
+                    form.Controls.Add(new Label{Left=16,Top=y,Width=470,Height=42,Text=folder!=null?"Replace all rows with current CSVs in this folder and subfolders. Deleted files and manual edits disappear.":"Reload "+savedPaths.Length+" saved file(s) and replace all rows, including manual edits. Confirm the sources are trusted."});
                     var go=new Button{Text="Refresh",Left=369,Top=y+44,Width=114,DialogResult=DialogResult.OK};
                     form.Controls.Add(go);form.AcceptButton=go;
                     if(form.ShowDialog()!=DialogResult.OK) return;
                     path=boxes[0].Text.Trim();region=boxes[1].Text.Trim();
                     var login=reuse?session:new Login{Id=boxes[2].Text.Trim(),Secret=boxes[3].Text,Token=boxes[4].Text};
                     stage="reading the CSV with the S3 library";
+                    if(folder!=null)
+                        savedPaths=Work.Run("Listing current CSV files",0,p=>Reader.ResolveFolder(folder,
+                            (bucket,prefix)=>Reader.Files(login,region,bucket,prefix)));
                     var data=Work.Run("Refreshing CSV files",savedPaths.Length,
                         p=>Reader.FetchMany(savedPaths,region,login,numeric,headers,p));
                     if(data.DifferentColumns && MessageBox.Show("Column sets differ. Leave missing values blank and continue?",

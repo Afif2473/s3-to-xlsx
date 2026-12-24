@@ -58,6 +58,9 @@ namespace Sales {
         readonly List<TreeNode> leaves=new List<TreeNode>();
         bool checking;
         string[][] discovered=new string[0][];
+        internal string TrackedFolder {get;private set;}
+        readonly Label direct;
+        const string DirectHint="Or paste one exact S3 path and enter its region to skip discovery";
         internal Data Ready {get;private set;}
         internal string[] Sources {
             get {
@@ -102,7 +105,7 @@ namespace Sales {
             Field("Region",region,372,73,154);
             Field("Folder prefix (optional)",prefix,540,73,302);
             Command(new Button(),"Browse folders",855,89,136,Browse);
-            LabelAt("Folders and CSV files",18,153,180);
+            Command(new Button(),"Track selected folder",18,145,180,()=>Track(Tree.SelectedNode));
             Command(new Button(),"Select all",206,145,98,()=>CheckAll(true));
             Command(new Button(),"Clear",310,145,70,()=>CheckAll(false));
             Tree.SetBounds(18,185,362,288);
@@ -117,7 +120,8 @@ namespace Sales {
             grid.AlternatingRowsDefaultCellStyle.BackColor=Color.AliceBlue;
             grid.ClipboardCopyMode=DataGridViewClipboardCopyMode.Disable;
             Controls.Add(grid);
-            var direct=LabelAt("Or paste one exact S3 path and enter its region to skip discovery",18,488,800);
+            direct=LabelAt(DirectHint,18,488,973);
+            direct.AutoEllipsis=true;
             path.SetBounds(18,511,973,26);Controls.Add(path);
             status=LabelAt("",18,557,635);
             status.Height=70;
@@ -179,7 +183,19 @@ namespace Sales {
         void ClearFiles() {
             leaves.Clear();Tree.Nodes.Clear();path.Clear();Changed();
         }
-        void Changed() {
+        internal void Track(TreeNode node) {
+            if(node==null || node.Tag!=null)
+                throw new InvalidDataException("Click a folder name in the tree, then choose Track selected folder.");
+            if(!node.Name.StartsWith(prefix.Text,StringComparison.Ordinal))
+                throw new InvalidDataException("Browse a broader prefix before tracking this parent folder.");
+            CheckAll(false);
+            path.Clear();
+            node.Checked=true;
+            TrackedFolder="s3://"+bucket.Text.Trim()+"/"+node.Name;
+            direct.Text="Tracking all CSVs under "+TrackedFolder+" on refresh. Changing checkboxes switches to fixed files.";
+        }
+        void Changed(bool keepFolder=false) {
+            if(!keepFolder) {TrackedFolder=null;direct.Text=DirectHint;}
             Ready=null;import.Enabled=false;
             grid.Rows.Clear();grid.Columns.Clear();
             int count=Sources.Length;
@@ -226,7 +242,7 @@ namespace Sales {
                         TreeNode node;
                         if(!folders.TryGetValue(full,out node)) {
                             node=parent.Add(segments[i]+"/");
-                            node.ToolTipText=full;
+                            node.Name=full;node.ToolTipText=full;
                             folders.Add(full,node);
                         }
                         parent=node.Nodes;
@@ -239,13 +255,13 @@ namespace Sales {
                     if(node.Nodes.Cast<TreeNode>().Any(n=>n.Tag==null)) node.Expand();
                 if(leaves.Count==1) {leaves[0].Checked=true;leaves[0].EnsureVisible();}
             } finally {Tree.EndUpdate();}
-            if(keys.Length!=1) status.Text=keys.Length==0?"No CSV files found. Check the prefix.":keys.Length+" files found. Check a folder to select its CSV files and subfolders.";
+            if(keys.Length!=1) status.Text=keys.Length==0?"No CSV files found. Check the prefix.":keys.Length+" files found. Check boxes for fixed files, or click a folder name and choose Track selected folder.";
         }
         void Preview() {
             var login=Credentials;
             var paths=Sources;
             string code=RegionCode;
-            Changed();
+            Changed(true);
             var data=Work.Run("Checking selected files",paths.Length,p=>Reader.FetchMany(paths,code,login,null,null,p));
             Display(data);
         }

@@ -6,6 +6,20 @@ using System.Linq;
 namespace Sales {
     public static partial class Reader {
         public const int MaxFiles=1000;
+        public static string[] ResolveFolder(string folder,Func<string,string,string[]> list) {
+            int slash=folder.Length<6 ? -1 : folder.IndexOf('/',5);
+            if(!folder.StartsWith("s3://",StringComparison.Ordinal) || slash<=5 ||
+               slash==folder.Length-1 || !folder.EndsWith("/",StringComparison.Ordinal))
+                throw new InvalidDataException("Invalid saved folder. Choose a folder below the bucket root.");
+            string bucket=folder.Substring(5,slash-5),prefix=folder.Substring(slash+1);
+            string[] keys=list(bucket,prefix);
+            if(keys.Length==0) throw new InvalidDataException("No CSV files found. The table was left unchanged.");
+            if(keys.Length>MaxFiles) throw new InvalidDataException("More than 1,000 CSV files. Choose a narrower folder.");
+            if(keys.Any(k=>!k.StartsWith(prefix,StringComparison.Ordinal) || !k.EndsWith(".csv",StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Unexpected file outside the selected CSV folder.");
+            return keys.OrderBy(k=>k,StringComparer.Ordinal).Select(k=>"s3://"+bucket+"/"+k).ToArray();
+        }
+
         static void CheckSize(int rows,int cols) {
             if(rows>1048573 || cols>256 || (long)rows*cols>4000000)
                 throw new InvalidDataException("Choose fewer files. Limit: 4 million cells, 256 columns and 1,048,573 data rows.");
