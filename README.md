@@ -1,4 +1,4 @@
-# S3 to Excel | v0.6 development for Windows
+# S3 to Excel | v0.9 development for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -26,7 +26,7 @@ Already working in the source project? You can use the **bin** folder containing
 ```
 
 4. Wait for **Installed for current user at** followed by a folder path. You can now close PowerShell.
-5. Open desktop Excel and choose **Blank workbook**. Check the **S3** tab for **Import CSVs**, **Import to Selection**, **Daily Import**, **Refresh from S3** and **Forget credentials**.
+5. Open desktop Excel and choose **Blank workbook**. Check the **S3** tab for **Import CSVs**, **Import to Selection**, **Daily Import**, **Refresh from S3**, **Refresh Daily Report**, **View History**, **Automation** and **Forget credentials**.
 
 **If you only wanted to check installation, stop here.** No Python or AWS setup is needed for these steps.
 
@@ -151,7 +151,137 @@ The first automatic import establishes the reporting month. The add-in checks da
 | `{MMMM}` or `{MM}` | December (English) or 12 |
 | `{dd}` or `{d}` | 08 or 8 |
 
-Include the full date in the S3 pattern, month and year in the workbook pattern, and day in the sheet pattern. For example, a 1 January run defaults to 31 December of the prior year. Activate the December workbook first. A mismatched filename, missing or hidden tab, conflicting cells or incorrect CSV dates stop the import. Use **Import to Selection** for files without an ISO sales date column. Scheduled execution remains planned.
+Include the full date in the S3 pattern, month and year in the workbook pattern, and day in the sheet pattern. For example, a 1 January run defaults to 31 December of the prior year. Activate the December workbook first. A mismatched filename, missing or hidden tab, conflicting cells or incorrect CSV dates stop the import. Use **Import to Selection** for files without an ISO sales date column. Automation supports the automatic daily worksheet layout only.
+
+## 8. Run a daily job from PowerShell
+
+`Sales.Runner.exe` runs one daily import without ribbon clicks. Run the console version from **bin** or the extracted pilot folder alongside its DLLs. Keep the **desktop** subfolder in the package. The installer uses that windowless build for **Automation**, preserving the path used by existing schedules. Use a signed-in Windows desktop with 64-bit Excel configured. Installation alone creates no scheduled task.
+
+### Try the local demo without AWS
+
+From the repository root after building and generating the synthetic quarter, run these commands in PowerShell. Use a fresh output directory for a first test.
+
+```powershell
+$runner = ".\bin\Sales.Runner.exe"
+$demo = ".\aws-demo\sales-q4-2026\1\csv\daily-sales\day\year=2026\month=12"
+$out = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+$report = Join-Path $out.FullName 'Sales-{yyyy}-{MM}.xlsx'
+& $runner --date 2026-12-17 --csv "$demo\dailysales_2026-12-17_2026-12-17.csv" --check
+if ($LASTEXITCODE -ne 0) { throw 'Input validation failed' }
+foreach ($day in '2026-12-17','2026-12-19','2026-12-17') {
+    & $runner --date $day --csv "$demo\dailysales_${day}_${day}.csv" --workbook $report
+    if ($LASTEXITCODE -ne 0) { throw "Job failed with exit code $LASTEXITCODE" }
+}
+Get-ChildItem -LiteralPath $out.FullName
+```
+
+Expect **CHECKED** followed by three **SAVED** lines. Open **Sales-2026-12.xlsx** after the last run. Tab **17** should contain 2,668 transactions and RM 249,120.96. Tab **19** should contain 2,666 transactions and RM 249,591.38. Running the 17th twice should leave one copy of its data. Local CSV input uses automatic types by default. Add `--settings FILE` to apply a saved daily folder's date column and mapping to a local test.
+
+### Run against S3
+
+Save a source through **Daily Import** first. Have your approved credential provider supply `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN` to the runner process. The runner cannot reuse the ribbon's in-memory credentials. Keep keys out of command arguments, saved settings, scripts and logs.
+
+From the project root, with a trusted local reports folder already present, run:
+
+```powershell
+.\bin\Sales.Runner.exe --date 2026-12-17 --check
+if ($LASTEXITCODE -eq 0) {
+    .\bin\Sales.Runner.exe --date 2026-12-17 --workbook 'C:\Reports\Sales-{yyyy}-{MM}.xlsx'
+}
+```
+
+Omit `--date` to use yesterday on the PC. Workbook tokens use the sales date, so a 1 January run selects the previous December. The default source is the current Windows account's saved folder and optional mapping. Use `--settings FILE` to select another saved settings file. Each invocation resolves and validates the input again. **--check** validates input only and never opens Excel.
+
+For an account without listing permission, supply `--s3 's3://example-bucket/path/one.csv' --region ap-southeast-2` in place of saved settings. Use an exact object URI and the actual region. This mode uses automatic types. Exact S3 and local CSV inputs accept `--date-column NAME` when no settings file is used. The default date column is `SaleDate`.
+
+### Workbook and failure behaviour
+
+Use trusted local **.xlsx** reports only. The runner uses a separate hidden Excel instance. It validates the entire CSV, applies the daily sheet safeguards to a temporary workbook, requests a full calculation, saves and reopens the copy, and verifies headers, values and ownership before publishing. An existing report is replaced on success. Keep a backup. A new report starts with the requested day tab. The first import relies on the output path you provide. Later imports check the month recorded on managed sheets.
+
+Macro-enabled files, password-protected reports, external data refresh, arbitrary prepared templates and signed-out execution are outside this pilot. Use the interactive template tools for custom layouts. Validate any workbook-specific formulas on a disposable copy first. The one-shot commands above do not retry or publish to SharePoint.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Input checked or report saved and verified |
+| 2 | Invalid arguments, unsupported extension or missing settings |
+| 3 | Missing credentials, listing failure, missing date or multiple matching files |
+| 4 | File read, object access, CSV, date or mapping failure |
+| 5 | Workbook busy, protected, incompatible, edited or unable to pass verification |
+| 6 | Final file publication failed |
+
+Use `Sales.Runner.exe --help` for the syntax. Output contains status and counts or a fixed error category. It excludes paths, CSV values and credentials.
+
+## 9. Configure automation inside Excel
+
+**You can keep the destination workbook open.** The add-in updates the day sheet in memory and restores the previous tab and window. **Save the report yourself** to keep the imported rows and your other edits. Closing without saving discards the live import. For unattended updates that must persist to disk, leave the report closed. The runner then updates and verifies a copy before publishing it.
+
+### Update an open report
+
+1. Save your Automation settings and open the matching monthly report in desktop Excel with the updated add-in. Use one writable window with ungrouped tabs. You can keep working in another workbook during a scheduled run.
+2. For an immediate update, activate the report and choose **S3 > Refresh Daily Report**. This checks one date using today in the saved time zone less the configured offset, even before the scheduled time. For example, on 31 December with **Two days earlier**, it checks 29 December. For any other date, use **Automation > Run now**. The original **Refresh from S3** still applies to S3Sales.
+3. Choose **S3 > View History**. A new or empty day tab receives the CSV headers and data. Identical managed data stays untouched. If the CSV changed, scheduled live runs defer replacement. Use **Refresh Daily Report** or **Run now** to review the correction. Edits to imported cells block replacement. Closed reports retain the existing automatic replacement of verified managed rows.
+4. Save after **[33]**. A minimized window may skip freezing the header. If Excel is busy, finish editing the cell or close the modal dialog and check history. Manual commands make one attempt.
+
+Live updates read automation credentials in Excel. Environment variables must be available to Excel as well as the runner. The [system design](docs/s3-to-excel-workflow.drawio) shows both paths on page 5.
+
+Install the updated add-in, then use **S3 > Daily Import > Save folder** to select the source. Use an approved test bucket and a separate, empty local reports folder for your first run. Automation uses the saved date column and any saved mapping. The saved folder and filename determine the monthly .xlsx destination.
+
+### Test once before scheduling
+
+1. Open **S3 > Automation**. Leave **Enable daily schedule** unchecked. Confirm the source and click **Browse** to choose the output folder. Use `Sales-{yyyy}-{MM}.xlsx` for the filename.
+2. Choose **Windows Credential Manager** and follow the steps below, an approved AWS profile that works without prompts, or **Runner environment variables** if your credential provider supplies the runner's environment. The runner cannot use the keys entered in Daily Import. Variables set only in one PowerShell session may be absent from Excel or Task Scheduler. Verify access from the actual task account.
+3. Click **Save schedule**. Check that scheduling is off. Select a known sales date for **Run now**, for example 17 December 2026 with the demo data. Close any open copy of the destination, click **Run now** and confirm. This runs once using the last saved configuration. You can leave the panel open for the result or reopen **View history** later.
+4. Expect **Success**, a report named **Sales-2026-12.xlsx** and a **17** tab with 2,668 data rows for the demo. Check the layout and totals. Close the report when finished.
+
+### Save separate automation keys
+
+1. Open **S3 > Automation > Manage keys**. Enter an approved access key ID and secret access key. Include the matching session token for temporary credentials. The dialog always opens with empty fields.
+2. Check **Remember these keys in Windows Credential Manager for automation**. Click **Test and save**. This lists the saved folder. A failed listing leaves previously stored keys unchanged. Successful listing alone does not establish permission to read each object.
+3. Close the dialog. Check that **Windows Credential Manager** is selected and click **Save schedule**. Keep the enable checkbox off while testing. Use **Run now** to verify a known date. Then restart Excel and choose **Manage keys > Test saved keys** to verify persistence.
+4. Repeat **Test and save** to rotate the keys. The current user's saved entry changes immediately, including for an existing schedule using it. Temporary credentials expire. The runner does not renew them automatically.
+
+Only save keys on an approved PC and account. The generic Windows credential `Sales.S3Excel/DailyAutomation/v1` is available to programs running as this user on this PC. [Windows credential persistence](https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw) limits this storage mode to the same computer. Use a suitable AWS profile if the credentials exceed the Windows blob limit. The schedule stores only an authentication selection or profile name. The saved Windows keys apply to Automation runs. Standalone command-line invocations continue to use the environment.
+
+To remove automation keys, disable the schedule or change its authentication first, then choose **Manage keys > Forget keys**. This removes only the automation entry. The ribbon's **Forget credentials** clears its interactive session separately. Remove the automation entry before uninstalling if it is no longer needed. Windows Credential Manager can also remove it after uninstalling.
+
+### Diagnose a failed run
+
+Choose **S3 > Automation > View history** or paste `%LOCALAPPDATA%\Sales.S3Excel\automation-history.txt` into File Explorer. Each new entry has a UTC timestamp, sales date, run type, attempt, result code and a fixed message. History retains the newest 200 entries. Keys, file paths, CSV values and raw AWS responses are excluded. Old entries retain their original level of detail. **No daily task** means the repeating schedule is off. **Run now** works independently.
+
+| Code | Check |
+| --- | --- |
+| 2 | Review the saved source, mapping and destination, then save the schedule again. |
+| 7, 10, 15 | Check for a late file, no match or multiple matching filenames for the sales date. |
+| 12 | The runner lacks a required AWS environment variable. Choose a configured authentication method and save. |
+| 13, 14 | Check the Windows account and use **Manage keys** to test or replace the entry. |
+| 16, 17, 18, 25 | Check the access key ID, signature, session token, expiry and key format. |
+| 19, 20 | Verify folder listing and object read permissions respectively. |
+| 21, 26, 27, 28 | Check the region, bucket, PC clock or a file removed after listing. |
+| 22, 23, 24 | Check CSV structure, sales dates and column mapping respectively. |
+| 5, 6, 29 | Close the report and check the target month, managed cells, workbook format and destination access. |
+| 30 | Workbook busy or unavailable to the add-in. A scheduled retry is pending. |
+| 31 | No retries left. Check the add-in and workbook availability, then use **Run now**. |
+| 32 | Output access denied. Check permissions, read-only attributes and whether the destination is a regular local file. |
+| 33 | Live update complete. Save the open report to keep the new rows. |
+| 34 | Sheet already matches the CSV. |
+| 35 | Changed CSV. Review the correction interactively. |
+| 36 | Check day sheet edits, layout, protection or filters. |
+| 37 | Replacement cancelled. |
+
+If a scheduled trigger leaves no new entry, check Windows Task Scheduler's last run result and whether the task account was signed in. The add-in's history requires the runner to start and access its local settings.
+
+### Enable daily runs
+
+1. Set **Daily at** to **03:10**, **Time zone** to **Malaysia (UTC+8)** and **Sales date** to **Previous day**. PC local time, today and two days earlier are also available.
+2. Set the retry interval to 10 minutes and total attempts to 6. Late CSVs and temporary Windows file locks share this limit. The first attempt counts. The sales date remains fixed across retries. Permission errors, ambiguous matches, invalid data and other workbook errors stop the run. The total configured wait is limited to 90 minutes. **Run now** always makes one attempt.
+3. Check **Enable daily schedule**, click **Save schedule** and confirm. Check the next run in PC time. Windows Task Scheduler runs the installed windowless runner as the signed-in user. Keep the PC awake, signed in and connected. Confirm any required VPN and noninteractive credentials remain available.
+4. Check **View history** after the scheduled time. The newest entries appear first. Timestamps use UTC and sales dates use the selected schedule zone. **Disable schedule** removes this user's task and keeps settings for manual runs. A pending retry stops when it detects the change. A write already in progress can finish.
+
+To test live scheduling, keep a disposable report open with a known missing day and an unsaved edit on a different sheet. Schedule the corresponding CSV a few minutes ahead. Expect **[33]**, a populated day tab and the edit intact. Save and reopen to verify persistence. Repeat the date for **[34]**. Restore your preferred settings after testing.
+
+The task requests a delayed start when Windows becomes available. A delayed invocation processes only the most recent due date. Use **Run now** to backfill older dates. Overlapping runs are blocked. A successful scheduled date is skipped on duplicate triggers for that schedule version. Manual corrections and saving a revised schedule allow another run. Windows has a two-hour execution limit for the task. If Excel hangs, check for a leftover Excel process and temporary workbook before retrying.
+
+One saved schedule applies to this Windows account. Changing the saved source or column rules blocks the job until you review and save the schedule again. The account's local `%LOCALAPPDATA%\Sales.S3Excel` directory holds settings, the last scheduled success and up to 200 recent history entries. Keep this directory private. Uninstall removes the managed Windows task and runner, leaving local settings and history. No SharePoint upload or signed-out service is configured.
 
 ## Troubleshooting
 
