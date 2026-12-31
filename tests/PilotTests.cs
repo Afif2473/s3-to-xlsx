@@ -166,8 +166,44 @@ class PilotTests {
             Sheet.Replace(table,Csv("ID,Revenue,Note\n001,1,a\n002,2,b\n003,3,c"));
             Sheet.Replace(table,again);
             Check(sheet.Cells[6,1].Value2==null,"shrink clears obsolete rows");
+            dynamic day=book.Worksheets.Add();
+            day.Name="20";
+            day.Range["B4:D4"].Value2=new object[,]{{"ID","Revenue","Note"}};
+            day.Range["B5:B8"].NumberFormat="@";
+            day.Range["D5:D8"].NumberFormat="@";
+            day.Range["C5:C8"].NumberFormat="0.00";
+            day.Range["C9"].Formula="=SUM(C5:C8)";
+            object area=day.Range["B4:D8"];
+            var daily=Csv("ID,Revenue,Note\n001,20,=1+1\n002,30,ok");
+            Template.Import(area,daily,m=>false);
+            Check(day.Range["B5"].Value2==null,"cancel template import");
+            day.Range["B5"].Value2="occupied";
+            Reject(()=>Template.Import(area,daily,m=>true),"must be empty");
+            day.Range["B5"].ClearContents();
+            Reject(()=>Template.Import(area,Csv("ID,Amount,Note\n001,1,x"),m=>true),"Expected header");
+            day.Protect();
+            Reject(()=>Template.Import(area,daily,m=>true),"unprotected");
+            day.Unprotect();
+            Template.Import(area,daily,m=>m.Contains("$B$5:$D$6"));
+            Check(day.Range["C9"].Value2==50 && day.Range["D5"].Value2=="=1+1" &&
+                day.Range["B5"].Value2=="001","template total and literal text");
+            string tableSheet=sheet.Name;
             book.SaveAs(file,51);book.Close(false);book=app.Workbooks.Open(file);
-            sheet=book.Worksheets[1];table=sheet.ListObjects[Sheet.Name];
+            day=book.Worksheets["20"];
+            area=day.Range["B4:D8"];
+            Template.Import(area,daily,m=>true);
+            // A deliberately inconsistent fixture forces Excel to coerce a numeric string.
+            var bad=Csv("ID,Revenue,Note\n009,10,bad");
+            bad.Values[0,1]="10";
+            Reject(()=>Template.Import(area,bad,m=>true),"changed imported values");
+            Check(day.Range["C9"].Value2==50 && day.Range["B5"].Value2=="001" &&
+                app.EnableEvents,"template rollback restores cells and events");
+            Template.Import(area,Csv("ID,Revenue,Note\n003,15,new"),m=>m.Contains("$B$6:$D$6"));
+            Check(day.Range["C9"].Value2==15 && day.Range["B6"].Value2==null &&
+                day.Range["C6"].NumberFormat=="0.00","template replace after reopen and shrink");
+            day.Range["B5"].Value2="edited";
+            Reject(()=>Template.Import(area,daily,m=>true),"have changed");
+            sheet=book.Worksheets[tableSheet];table=sheet.ListObjects[Sheet.Name];
             Check(sheet.Cells[1,1].Value2=="s3://sales-test/sales.csv" && sheet.Cells[1,3].Value2=="TNT","reopen settings");
             Check(app.WorksheetFunction.Sum(table.ListColumns[2].DataBodyRange)==400,"reopen totals");
             if(Environment.GetEnvironmentVariable("SALES_REG_TEST")=="1")

@@ -136,6 +136,7 @@ namespace Sales {
             return @"<customUI xmlns='http://schemas.microsoft.com/office/2009/07/customui'><ribbon><tabs>
 <tab id='s3PilotTab' label='S3'><group id='s3PilotGroup' label='Sales CSV'>
 <button id='s3Read' label='Import CSVs' size='large' imageMso='FileOpen' onAction='ImportCsv'/>
+<button id='s3Template' label='Import to Selection' size='large' imageMso='Paste' onAction='ImportTemplate'/>
 <button id='s3Update' label='Refresh from S3' size='large' imageMso='RefreshAll' onAction='RefreshCsv'/>
 <button id='s3Forget' label='Forget credentials' onAction='Forget'/>
 </group></tab></tabs></ribbon></customUI>";
@@ -149,7 +150,9 @@ namespace Sales {
         public void ImportCsv(IRibbonControl control){Run(false);}
         public void RefreshCsv(IRibbonControl control){Run(true);}
 
-        void Run(bool refresh) {
+        public void ImportTemplate(IRibbonControl control){Run(false,true);}
+
+        void Run(bool refresh,bool template=false) {
             string path="";
             string stage="opening the workbook";
             try {
@@ -161,13 +164,23 @@ namespace Sales {
                 bool[] numeric=null;
                 stage="opening the connection dialog";
                 if(!refresh) {
-                    using(var picker=new SourcePicker()) {
+                    object target=template ? app.Selection : null;
+                    using(var picker=new SourcePicker(template)) {
                         if(picker.ShowDialog()!=DialogResult.OK) return;
                         var paths=picker.Sources;
                         path=paths[0];
                         region=picker.RegionCode;
                         var credentials=picker.Credentials;
                         var imported=picker.Ready;
+                        if(template) {
+                            stage="checking the selected template area";
+                            if(paths.Length!=1 || picker.TrackedFolder!=null)
+                                throw new InvalidDataException("Choose one daily CSV without folder tracking.");
+                            Template.Import(target,imported,message=>MessageBox.Show(message,
+                                "Confirm template import",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                                MessageBoxDefaultButton.Button2)==DialogResult.Yes);
+                            return;
+                        }
                         stage="creating the Excel table";
                         Sheet.CreateMany(book,paths,region,imported,picker.TrackedFolder);
                         session=credentials;

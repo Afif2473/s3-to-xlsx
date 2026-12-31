@@ -1,4 +1,4 @@
-# S3 to Excel | v0.3 for Windows
+# S3 to Excel | v0.4 development for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -75,6 +75,18 @@ To test tracking, upload just one daily CSV to a separate test folder. Track tha
 4. For an optional error check, repeat with `samples/invalid.csv`. Expect a Revenue error for record 3 and the previous total of 400. Restore the corrected sample afterward.
 
 To clear the saved session, click **S3 > Forget credentials** or exit Excel completely. After restarting Excel, reopen the workbook and refresh. Enter credentials again when prompted. Never put keys in worksheets, screenshots, support messages, or GitHub issues.
+
+## 5. Import one CSV into a prepared worksheet
+
+Use a saved, disposable copy of your report. This manual command leaves the choice of sales date, source file and worksheet to you. It does not schedule a job or save the workbook.
+
+1. Open the day sheet, for example **20** for sales on the 20th. Use a plain rectangle outside Excel tables on a separate sheet from S3Sales. Put the exact CSV headers in order across its first row.
+2. Leave the input cells empty. Format each text column's input cells as **Text** before importing, including IDs with leading zeros. Use General or a numeric format for numbers. Use one format per column. Keep formulas, totals and merged cells outside the input area.
+3. Select the headers and enough rows for the file. For three columns starting at B4 and up to 100 records, select **B4:D104**. Choose **S3 > Import to Selection**.
+4. Choose one daily CSV or paste its S3 path. Preview it, then choose **Review destination**. Check the workbook, sheet, row count and exact addresses. Choose **No** to cancel without writing.
+5. After approval, verify the totals and save the copy in its original format. Repeat the same command with the same top-left header for corrections. Include all previously imported rows in your selection. A shorter replacement clears only the surplus imported cells.
+
+Each sheet supports one managed input area. A worksheet custom property records its position, dimensions and a checksum of headers and values. Manual value changes block replacement. No S3 path or credentials are stored by this command. **Refresh from S3** still applies only to S3Sales. Recovery after a write error is best effort. If recovery fails, close without saving and reopen the backup.
 
 ## Troubleshooting
 

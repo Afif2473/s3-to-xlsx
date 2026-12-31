@@ -86,7 +86,9 @@ namespace Sales {
             if(action!=null) b.Click+=delegate{Request(action);};
             Controls.Add(b);
         }
-        internal SourcePicker() {
+        readonly bool template;
+        internal SourcePicker(bool template=false) {
+            this.template=template;
             Text="S3  |  Import CSV files";
             AutoScaleMode=AutoScaleMode.Dpi;
             Font=new Font("Segoe UI",9);
@@ -127,7 +129,7 @@ namespace Sales {
             status.Height=70;
             status.ForeColor=Color.FromArgb(24,75,105);
             Command(preview,"Preview",666,573,135,Preview);
-            Command(import,"Import into Excel",813,573,178,null);
+            Command(import,template?"Review destination":"Import into Excel",813,573,178,null);
             import.DialogResult=DialogResult.OK;
             import.BackColor=Color.FromArgb(15,100,78);import.ForeColor=Color.White;
             foreach(Control c in new Control[]{direct,path,status}) c.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
@@ -260,6 +262,8 @@ namespace Sales {
         void Preview() {
             var login=Credentials;
             var paths=Sources;
+            if(template && (paths.Length!=1 || TrackedFolder!=null))
+                throw new InvalidDataException("Choose one daily CSV without folder tracking.");
             string code=RegionCode;
             Changed(true);
             var data=Work.Run("Checking selected files",paths.Length,p=>Reader.FetchMany(paths,code,login,null,null,p));
@@ -276,6 +280,7 @@ namespace Sales {
             }
             summary.Text=String.Format("{0:N0} files   |   {1:N0} rows   |   {2} columns   |   First {3} rows",Sources.Length,data.Count,data.Headers.Length,shown);
             status.Text=data.DifferentColumns?"Column sets differ. Matched by name and left missing values blank.":"All files validated. Import writes this selection into one new S3Sales table.";
+            if(template) status.Text="Choose one daily CSV. Review the selected destination before writing.";
             Ready=data;import.Enabled=true;
         }
     }
