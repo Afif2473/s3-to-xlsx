@@ -13,7 +13,7 @@ namespace Sales {
             return localTime.Date.AddDays(-1);
         }
 
-        internal static string FindFile(string[] keys,string prefix,DateTime day) {
+        internal static string FindFile(string[] keys,string prefix,DateTime day,bool allowMissing=false) {
             string date=Expand("{date}",day);
             string[] matches=keys.Where(key=>{
                 if(!key.StartsWith(prefix,StringComparison.Ordinal)) return false;
@@ -21,6 +21,7 @@ namespace Sales {
                 var dates=Regex.Matches(name,@"(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])");
                 return dates.Count>0 && dates.Cast<Match>().All(m=>m.Value==date);
             }).Take(2).ToArray();
+            if(matches.Length==0 && allowMissing) return null;
             if(matches.Length==0) throw new InvalidDataException("No CSV filename matches "+date+". Select another folder, date or a specific file.");
             if(matches.Length>1) throw new InvalidDataException("Multiple CSVs match "+date+". Select one file or a narrower folder.");
             return matches[0];
@@ -34,7 +35,7 @@ namespace Sales {
             if(DateColumn=="") throw new InvalidDataException("Enter the CSV sales date header.");
         }
 
-        static string Expand(string pattern,DateTime day) {
+        internal static string Expand(string pattern,DateTime day) {
             string result=pattern.Trim();
             foreach(string token in new[]{"date","yyyy","MMMM","MM","dd","d"})
                 result=result.Replace("{"+token+"}",day.ToString(token=="date"?"yyyy-MM-dd":

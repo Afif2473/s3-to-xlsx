@@ -7,6 +7,7 @@ using Extensibility;
 using Microsoft.Office.Core;
 
 [assembly:System.Runtime.CompilerServices.InternalsVisibleTo("PilotTests")]
+[assembly:System.Runtime.CompilerServices.InternalsVisibleTo("Sales.Runner")]
 namespace Sales {
     public static class Sheet {
         public const string Name="S3Sales";
@@ -130,6 +131,7 @@ namespace Sales {
      ClassInterface(ClassInterfaceType.AutoDispatch)]
     public sealed class AddIn : IDTExtensibility2, IRibbonExtensibility {
         dynamic app;
+        LiveReport live;
         Login session;
         string lastSource;
         public string GetCustomUI(string id) {
@@ -143,15 +145,35 @@ namespace Sales {
 <button id='s3Daily' label='Import by Date (prepared template)' onAction='ImportDaily'/>
 </menu></splitButton>
 <button id='s3Update' label='Refresh from S3' size='large' imageMso='RefreshAll' onAction='RefreshCsv'/>
+<button id='s3DailyRefresh' label='Refresh Daily Report' size='large' imageMso='RefreshAll' onAction='RefreshDaily'/>
+<button id='s3History' label='View History' imageMso='FileOpen' onAction='History'/>
+<button id='s3Automation' label='Automation' size='large' imageMso='FileSave' onAction='ShowAutomation'/>
 <button id='s3Forget' label='Forget credentials' onAction='Forget'/>
 </group></tab></tabs></ribbon></customUI>";
         }
-        public void OnConnection(object application,ext_ConnectMode mode,object instance,ref Array custom){app=application;}
-        public void OnDisconnection(ext_DisconnectMode mode,ref Array custom){session=null;app=null;}
+        public void OnConnection(object application,ext_ConnectMode mode,object instance,ref Array custom){app=application;live=new LiveReport(application);}
+        public void OnDisconnection(ext_DisconnectMode mode,ref Array custom){StopLive();app=null;}
         public void OnStartupComplete(ref Array custom){}
         public void OnAddInsUpdate(ref Array custom){}
-        public void OnBeginShutdown(ref Array custom){session=null;}
+        public void OnBeginShutdown(ref Array custom){StopLive();}
+        void StopLive(){
+            if(live!=null) live.Dispose();
+            live=null;session=null;
+        }
+        public void RefreshDaily(IRibbonControl control) {
+            try {live.Refresh();}
+            catch(InvalidDataException e) {MessageBox.Show(e.Message,"S3 | Refresh Daily Report");}
+            catch(Exception) {MessageBox.Show("Check Automation settings and the destination workbook.");}
+        }
+        public void History(IRibbonControl control) {
+            try {AutomationForm.ShowHistory();}
+            catch(Exception) {MessageBox.Show("History unavailable.");}
+        }
         public void Forget(IRibbonControl control){session=null;lastSource=null;}
+        public void ShowAutomation(IRibbonControl control) {
+            try {using(var form=new AutomationForm()) form.ShowDialog();}
+            catch(Exception) {MessageBox.Show("Unable to open automation settings. Check the installation and local preferences.","S3 Automation");}
+        }
         public void ImportCsv(IRibbonControl control){Run(ImportMode.Table);}
         public void RefreshCsv(IRibbonControl control){Run(ImportMode.Refresh);}
         public void ImportTemplate(IRibbonControl control){Run(ImportMode.Selection);}

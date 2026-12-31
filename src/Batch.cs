@@ -88,8 +88,10 @@ namespace Sales {
                 } catch(OperationCanceledException) {throw;}
                 catch(Exception e) {
                     string file=paths[i].Split('?','#')[0];
-                    throw new InvalidDataException("File "+(i+1)+" of "+paths.Length+" ("+file+"): "+
+                    var failure=new InvalidDataException("File "+(i+1)+" of "+paths.Length+" ("+file+"): "+
                         (e is InvalidDataException ? e.Message : e.GetType().Name));
+                    if(e.Data["S3Code"]!=null) failure.Data["S3Code"]=e.Data["S3Code"];
+                    throw failure;
                 }
             }
             if(progress!=null) progress(paths.Length);

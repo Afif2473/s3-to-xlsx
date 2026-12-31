@@ -10,7 +10,7 @@ using Amazon.S3;
 using Amazon.S3.Model;
 
 namespace Sales {
-    [Serializable] public sealed class Login { public string Id, Secret, Token; }
+    [Serializable] public sealed class Login { public string Id, Secret, Token, Profile; }
     [Serializable] public sealed class Data {
         public string[] Headers;
         public bool[] Numeric;
@@ -20,6 +20,9 @@ namespace Sales {
     }
 
     public static partial class Reader {
+        public static string[] ProfileNames() {
+            return Isolated(w=>w.ProfileNames());
+        }
         public static Data Fetch(string path,string region,Login login,bool[] types,string[] headers) {
             return FetchMany(new[]{path},region,login,types,headers,null);
         }
@@ -60,8 +63,20 @@ namespace Sales {
             }
         }
         public sealed class Worker : MarshalByRefObject {
+            public string[] ProfileNames() {
+                try {
+                    return new Amazon.Runtime.CredentialManagement.CredentialProfileStoreChain()
+                        .ListProfiles().Select(p=>p.Name).OrderBy(n=>n).ToArray();
+                } catch(Exception) {throw new InvalidDataException("Cannot list AWS profiles for this Windows account.");}
+            }
             static AWSCredentials Credentials(Login login,int? port) {
                 if(port.HasValue) return new BasicAWSCredentials("TESTONLY","synthetic-only");
+                if(!String.IsNullOrEmpty(login.Profile)) {
+                    AWSCredentials credentials;
+                    if(new Amazon.Runtime.CredentialManagement.CredentialProfileStoreChain()
+                        .TryGetAWSCredentials(login.Profile,out credentials)) return credentials;
+                    throw new InvalidDataException("The selected AWS profile is unavailable.");
+                }
                 if (String.IsNullOrWhiteSpace(login.Id) || String.IsNullOrWhiteSpace(login.Secret))
                     throw new InvalidDataException("Enter a key pair for this session.");
                 if(login.Id.Length==40 && login.Secret.Length==20)
@@ -101,7 +116,9 @@ namespace Sales {
                 // Do not show raw service messages, request headers or signed requests.
                 string code=e.ErrorCode??"Unknown";
                 if(!System.Text.RegularExpressions.Regex.IsMatch(code,@"^[a-zA-Z0-9]{1,60}$")) code="Unknown";
-                return new InvalidDataException(operation+" ("+(int)e.StatusCode+" "+code+"). "+hint);
+                var failure=new InvalidDataException(operation+" ("+(int)e.StatusCode+" "+code+"). "+hint);
+                failure.Data["S3Code"]=code;
+                return failure;
             }
             public string[][] Buckets(Login login,string region,int? port) {
                 var rows=new List<string[]>();

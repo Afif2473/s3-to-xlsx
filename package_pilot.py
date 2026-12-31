@@ -9,9 +9,10 @@ os.chdir(Path(__file__).resolve().parent)
 out=Path("bin/S3-Excel-Pilot-x64.zip")
 inventory=[]
 with ZipFile(out,"w",ZIP_DEFLATED) as archive:
-    for f in [Path("bin/Setup.exe"),Path("bin/Sales.Core.dll.config"),*sorted(Path("bin").glob("*.dll"))]:
+    archive.write("bin/desktop/Sales.Runner.exe","desktop/Sales.Runner.exe")
+    for f in [Path("bin/Setup.exe"),Path("bin/Sales.Runner.exe"),Path("bin/Sales.Core.dll.config"),*sorted(Path("bin").glob("*.dll"))]:
         archive.write(f,f.name)
-    for f in [Path("README.md"),Path("Install or Update.cmd"),Path("aws-demo/discovery.json"),*sorted(Path("samples").glob("*.csv"))]:
+    for f in [Path("README.md"),Path("docs/s3-to-excel-workflow.drawio"),Path("Install or Update.cmd"),Path("aws-demo/discovery.json"),*sorted(Path("samples").glob("*.csv"))]:
         archive.write(f)
     for pkg in sorted(Path(".tools/packages").glob("*/*.nupkg")):
         with ZipFile(pkg) as package:
@@ -26,5 +27,5 @@ with ZipFile(out,"w",ZIP_DEFLATED) as archive:
     archive.writestr("dependencies/inventory.txt","\n".join(inventory)+"\n")
 with ZipFile(out) as archive:
     assert archive.testzip() is None
-    assert {'Sales.Core.dll','Sales.Excel.dll','AWSSDK.S3.dll','Setup.exe','Sales.Core.dll.config','README.md','samples/initial.csv'} <= set(archive.namelist())
+    assert {'Sales.Core.dll','Sales.Excel.dll','Sales.Runner.exe','desktop/Sales.Runner.exe','AWSSDK.S3.dll','Setup.exe','Sales.Core.dll.config','README.md','docs/s3-to-excel-workflow.drawio','samples/initial.csv'} <= set(archive.namelist())
     print(out,len(archive.namelist()),"entries",hashlib.sha256(out.read_bytes()).hexdigest())

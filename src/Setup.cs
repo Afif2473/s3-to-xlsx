@@ -33,12 +33,14 @@ class Setup {
                 throw new Exception("This class ID is already registered elsewhere.");
         }
         if(remove) {
+            string runner=Path.Combine(folder,"Sales.Runner.exe");
+            if(File.Exists(runner)) new Sales.DailyTask(runner).Remove();
             foreach(string k in new[]{excel,app,cls}) Registry.CurrentUser.DeleteSubKeyTree(k,false);
             if(Directory.Exists(folder)) {
                 foreach(var f in Directory.GetFiles(folder)) {
                     string name=Path.GetFileName(f);
                     if((name.EndsWith(".dll") && (name.StartsWith("Sales.") || name.StartsWith("System.") ||
-                        name.StartsWith("AWSSDK.") || name.StartsWith("Microsoft.Bcl."))) || name=="Sales.Core.dll.config")
+                        name.StartsWith("AWSSDK.") || name.StartsWith("Microsoft.Bcl."))) || name=="Sales.Core.dll.config" || name=="Sales.Runner.exe")
                         File.Delete(f);
                 }
                 if(Directory.GetFileSystemEntries(folder).Length==0) Directory.Delete(folder);
@@ -47,6 +49,7 @@ class Setup {
         }
         string source=AppDomain.CurrentDomain.BaseDirectory;
         Directory.CreateDirectory(folder);
+        File.Copy(Path.Combine(source,"desktop","Sales.Runner.exe"),Path.Combine(folder,"Sales.Runner.exe"),true);
         foreach(var f in Directory.GetFiles(source,"*.dll"))
             File.Copy(f,Path.Combine(folder,Path.GetFileName(f)),true);
         File.Copy(Path.Combine(source,"Sales.Core.dll.config"),Path.Combine(folder,"Sales.Core.dll.config"),true);

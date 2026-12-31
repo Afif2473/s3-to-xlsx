@@ -22,19 +22,24 @@ for pkg in packages.iterdir():
             for dll in lib.glob('*.dll'):
                 shutil.copyfile(dll,Path('bin')/dll.name)
             break
-def compile_cs(name,src,*refs):
-    kind='library' if name.endswith('.dll') else 'exe'
+def compile_cs(name,src,*refs,windowed=False):
+    kind='library' if name.endswith('.dll') else ('winexe' if windowed else 'exe')
     run(win/'Microsoft.NET/Framework64/v4.0.30319/csc.exe','/nologo','/platform:x64','/optimize+',
         '/target:'+kind,'/out:'+str(Path('bin')/name),*('/r:'+str(Path(r)) for r in refs),*(Path(f) for f in src.split()))
 compile_cs('Sales.Core.dll','src/Core.cs src/Batch.cs src/ColumnMap.cs','bin/AWSSDK.Core.dll','bin/AWSSDK.S3.dll','Microsoft.VisualBasic.dll')
 office=next((win/'assembly/GAC_MSIL/office').rglob('Office.dll'))
 ext=next((win/'assembly/GAC/Extensibility').rglob('Extensibility.dll'))
-compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs src/DailySource.cs src/ColumnEditor.cs',office,ext,'bin/Sales.Core.dll')
-compile_cs('PilotTests.exe','tests/PilotTests.cs','bin/Sales.Core.dll','bin/Sales.Excel.dll')
+compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs src/DailySource.cs src/ColumnEditor.cs src/DailyTask.cs src/AutomationPlan.cs src/AutomationForm.cs src/LiveReport.cs src/AutomationCredential.cs',office,ext,'bin/Sales.Core.dll')
+report_refs=('bin/Sales.Core.dll','bin/Sales.Excel.dll','System.IO.Compression.dll','System.IO.Compression.FileSystem.dll')
+compile_cs('PilotTests.exe','tests/PilotTests.cs src/ReportFile.cs',*report_refs)
+# Same runner logic and assembly identity. Only the desktop build omits the console.
+Path('bin/desktop').mkdir(exist_ok=True)
+for target in ('Sales.Runner.exe','desktop/Sales.Runner.exe'):
+    compile_cs(target,'src/Runner.cs src/ReportFile.cs',*report_refs,windowed=target.startswith('desktop/'))
 Path('bin/host').mkdir(exist_ok=True)
 compile_cs('host/ExternalHost.exe','tests/ExternalHost.cs')
 
 # Keep binding redirects local to the short-lived S3 AppDomain.
 from binding import redirects
 redirects("bin","Sales.Core.dll.config")
-compile_cs('Setup.exe','src/Setup.cs')
+compile_cs('Setup.exe','src/Setup.cs src/DailyTask.cs')

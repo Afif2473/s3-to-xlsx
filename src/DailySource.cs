@@ -44,14 +44,19 @@ namespace Sales {
             return new DailySource(values[0],values[1],values[2],values[3],map);
         }
 
-        internal void Save(string file) {
+        internal string[] Lines() {
+            var values=new[]{Bucket,Region,Prefix,Column};
+            if(Map!=null) values=values.Concat(new[]{Map.Source.Length.ToString()})
+                .Concat(Map.Source).Concat(Map.Output).Concat(Map.Types).ToArray();
+            return values;
+        }
+
+        internal void Save(string file) {WriteSettings(file,Lines());}
+        internal static void WriteSettings(string file,string[] values) {
             string folder=Path.GetDirectoryName(file);
             Directory.CreateDirectory(folder);
             string temp=Path.Combine(folder,Path.GetRandomFileName());
             try {
-                var values=new[]{Bucket,Region,Prefix,Column};
-                if(Map!=null) values=values.Concat(new[]{Map.Source.Length.ToString()})
-                    .Concat(Map.Source).Concat(Map.Output).Concat(Map.Types).ToArray();
                 File.WriteAllLines(temp,values);
                 if(File.Exists(file)) File.Replace(temp,file,null);
                 else File.Move(temp,file);

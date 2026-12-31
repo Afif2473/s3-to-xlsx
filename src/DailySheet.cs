@@ -3,9 +3,28 @@ using System.IO;
 
 namespace Sales {
     internal static partial class Template {
+        internal static void VerifyDaily(object workbook,DailyRoute route,Data data) {
+            dynamic book=workbook;
+            dynamic sheet=book.Worksheets[route.Tab];
+            int cols=data.Headers.Length;
+            for(int j=0;j<cols;j++)
+                if(!Object.Equals(sheet.Cells[1,j+1].Value2,data.Headers[j]))
+                    throw new InvalidDataException("Saved headers changed.");
+            dynamic body=sheet.Cells[2,1].Resize[data.Count,cols];
+            string hash=Fingerprint(data.Values,data.Headers);
+            if(!Object.Equals(sheet.Cells[1,1].Resize[data.Count+1,cols].HasFormula,false) ||
+               Fingerprint(body.Value2,data.Headers)!=hash)
+                throw new InvalidDataException("Saved values changed.");
+            string expected="daily:"+route.Date+":$A$1|"+cols+"|"+data.Count+"|"+hash;
+            foreach(dynamic property in sheet.CustomProperties)
+                if(property.Name==Marker && property.Value==expected) return;
+            throw new InvalidDataException("Missing daily ownership information.");
+        }
+
         // Automatic sheets share the template writer's checksum and rollback.
         // The date prefix prevents another month or a manual route claiming the rows.
-        internal static void Daily(object workbook,DailyRoute route,Data data,Func<string,bool> confirm) {
+        internal static void Daily(object workbook,DailyRoute route,Data data,Func<string,bool> confirm,
+            bool live=false,Action unchanged=null) {
             dynamic book=workbook, app=book.Application, sheet=null;
             if(book.ReadOnly || book.ProtectStructure || app.ActiveWindow.SelectedSheets.Count!=1)
                 throw new InvalidDataException("Use a writable, unprotected workbook with one selected sheet.");
@@ -41,13 +60,22 @@ namespace Sales {
             }
             string details=route.Date+"   |   "+route.Path+"\n"+book.Name+"   |   Worksheet "+route.Tab+"\n";
             if(old>0) {
+                if(live && old==data.Count) {
+                    try {
+                        VerifyDaily(workbook,route,data);
+                        unchanged();
+                        return;
+                    } catch(InvalidDataException) {
+                        // A different CSV still needs ownership and edit checks below.
+                    }
+                }
                 bool approved=false;
                 object area=sheet.Cells[1,1].Resize[Math.Max(old,data.Count)+1,cols];
                 Import(area,data,message=>approved=confirm(details+"Replace managed rows?\n"+message),route.Date);
                 if(!approved) return;
             } else {
                 string action=create?"Create worksheet ":"Fill empty worksheet ";
-                if(!confirm(details+action+route.Tab+" with headers at A1 and "+data.Count+
+                if(!live && !confirm(details+action+route.Tab+" with headers at A1 and "+data.Count+
                     " rows in "+cols+" columns.\nConfirm this is the "+month+" report.")) return;
                 bool events=app.EnableEvents, alerts=app.DisplayAlerts;
                 app.EnableEvents=false;
@@ -91,6 +119,8 @@ namespace Sales {
                     foreach(dynamic col in used.Columns)
                         if(col.ColumnWidth>48) col.ColumnWidth=48;
                     dynamic window=app.ActiveWindow;
+                    // Excel cannot set pane splits reliably in a minimized window.
+                    if(live && window.WindowState==-4140) return;
                     window.FreezePanes=false;
                     window.SplitColumn=0;
                     window.SplitRow=1;
