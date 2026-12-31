@@ -137,6 +137,11 @@ namespace Sales {
 <tab id='s3PilotTab' label='S3'><group id='s3PilotGroup' label='Sales CSV'>
 <button id='s3Read' label='Import CSVs' size='large' imageMso='FileOpen' onAction='ImportCsv'/>
 <button id='s3Template' label='Import to Selection' size='large' imageMso='Paste' onAction='ImportTemplate'/>
+<splitButton id='s3DailyMenu' size='large'>
+<button id='s3Automatic' label='Daily Import' imageMso='FileOpen' onAction='AutomaticDaily'/>
+<menu id='s3DailyOptions'>
+<button id='s3Daily' label='Import by Date (prepared template)' onAction='ImportDaily'/>
+</menu></splitButton>
 <button id='s3Update' label='Refresh from S3' size='large' imageMso='RefreshAll' onAction='RefreshCsv'/>
 <button id='s3Forget' label='Forget credentials' onAction='Forget'/>
 </group></tab></tabs></ribbon></customUI>";
@@ -147,12 +152,13 @@ namespace Sales {
         public void OnAddInsUpdate(ref Array custom){}
         public void OnBeginShutdown(ref Array custom){session=null;}
         public void Forget(IRibbonControl control){session=null;lastSource=null;}
-        public void ImportCsv(IRibbonControl control){Run(false);}
-        public void RefreshCsv(IRibbonControl control){Run(true);}
+        public void ImportCsv(IRibbonControl control){Run(ImportMode.Table);}
+        public void RefreshCsv(IRibbonControl control){Run(ImportMode.Refresh);}
+        public void ImportTemplate(IRibbonControl control){Run(ImportMode.Selection);}
+        public void ImportDaily(IRibbonControl control){Run(ImportMode.DatedTemplate);}
+        public void AutomaticDaily(IRibbonControl control){Run(ImportMode.Daily);}
 
-        public void ImportTemplate(IRibbonControl control){Run(false,true);}
-
-        void Run(bool refresh,bool template=false) {
+        void Run(ImportMode mode) {
             string path="";
             string stage="opening the workbook";
             try {
@@ -163,20 +169,33 @@ namespace Sales {
                 string[] headers=null;
                 bool[] numeric=null;
                 stage="opening the connection dialog";
-                if(!refresh) {
-                    object target=template ? app.Selection : null;
-                    using(var picker=new SourcePicker(template)) {
+                if(mode!=ImportMode.Refresh) {
+                    object target=mode==ImportMode.Selection ? app.Selection : null;
+                    using(var picker=new SourcePicker(mode)) {
                         if(picker.ShowDialog()!=DialogResult.OK) return;
                         var paths=picker.Sources;
                         path=paths[0];
                         region=picker.RegionCode;
                         var credentials=picker.Credentials;
                         var imported=picker.Ready;
-                        if(template) {
+                        if(mode==ImportMode.Daily) {
+                            stage="preparing the daily worksheet";
+                            Template.Daily((object)book,picker.Route,imported,message=>MessageBox.Show(message,
+                                "Confirm daily import",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                                MessageBoxDefaultButton.Button2)==DialogResult.Yes);
+                            return;
+                        }
+                        if(mode==ImportMode.Selection || mode==ImportMode.DatedTemplate) {
                             stage="checking the selected template area";
                             if(paths.Length!=1 || picker.TrackedFolder!=null)
                                 throw new InvalidDataException("Choose one daily CSV without folder tracking.");
-                            Template.Import(target,imported,message=>MessageBox.Show(message,
+                            string details="";
+                            if(mode==ImportMode.DatedTemplate) {
+                                var route=picker.Route;
+                                target=route.Destination((object)book);
+                                details="Sales date "+route.Date+"\n"+route.Path+"\n";
+                            }
+                            Template.Import(target,imported,message=>MessageBox.Show(details+message,
                                 "Confirm template import",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
                                 MessageBoxDefaultButton.Button2)==DialogResult.Yes);
                             return;

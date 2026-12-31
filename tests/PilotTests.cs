@@ -15,7 +15,48 @@ class PilotTests {
         try {Run(args);return 0;}
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
+    static void Routing() {
+        string path=DailyRoute.DemoPath.Replace("YOUR-BUCKET","sales-test");
+        Func<DateTime,DailyRoute> yesterday=run=>new DailyRoute(DailyRoute.Yesterday(run),path,
+            "{MMMM} {yyyy}.xlsm","{dd}","A4:K3004","SaleDate");
+        var dec=yesterday(new DateTime(2027,1,1,3,10,0));
+        Check(dec.Workbook=="December 2026.xlsm" && dec.Tab=="31" &&
+            dec.Path=="s3://sales-test/1/csv/daily-sales/day/year=2026/month=12/dailysales_2026-12-31_2026-12-31.csv","year rollover and full key");
+        Check(yesterday(new DateTime(2028,3,1)).Date=="2028-02-29" &&
+            yesterday(new DateTime(2027,3,1)).Date=="2027-02-28","leap and ordinary February");
+        Check(yesterday(new DateTime(2026,12,9)).Tab=="08","zero padded tab");
+        dec.Validate(Csv("SaleDate,Total\n2026-12-31,10"));
+        Reject(()=>dec.Validate(Csv("SaleDate,Total\n2026-12-31,10\n2027-01-01,20")),"record 3");
+        Reject(()=>dec.Validate(Csv("Date,Total\n2026-12-31,10")),"Missing date header");
+        using(var picker=new SourcePicker(ImportMode.Daily)) {
+            picker.ShowBuckets(new[]{new[]{"sales-test","us-east-1"}});
+            picker.ShowFiles(new[]{"day/dec/sales_2026-12-19_2026-12-19.csv","day/dec/2026-12-17.csv",
+                "other/2026-12-19.csv","day/2026-12-17_2026-12-19.csv"});
+            picker.SalesDay.Value=new DateTime(2026,12,19);
+            picker.SelectDaily(picker.Tree.Nodes[0]);
+            Check(picker.Sources.Single()=="s3://sales-test/day/dec/sales_2026-12-19_2026-12-19.csv","daily folder resolves a single nested file");
+            picker.Display(Csv("SaleDate,Total\n2026-12-19,20"));
+            picker.SalesDay.Value=new DateTime(2026,12,17);
+            Check(picker.Ready==null && picker.Sources.Single().EndsWith("/2026-12-17.csv"),"folder date change resolves 17");
+            picker.SalesDay.Value=new DateTime(2026,12,18);
+            Check(picker.Route==null && picker.Sources.Length==0,"missing day clears source");
+            picker.Controls["DirectPath"].Text="s3://sales-test/exact.csv";
+            Check(picker.Route.Path=="s3://sales-test/exact.csv","daily direct path without discovery");
+        }
+        Reject(()=>DailyRoute.FindFile(new[]{"one/2026-12-19.csv","two/2026-12-19.csv"},"",new DateTime(2026,12,19)),"Multiple CSVs");
+        using(var picker=new SourcePicker(ImportMode.DatedTemplate)) {
+            var boxes=picker.Controls.OfType<System.Windows.Forms.TextBox>();
+            boxes.Single(b=>b.Text==DailyRoute.DemoPath).Text=path;
+            var calendar=picker.Controls.OfType<System.Windows.Forms.DateTimePicker>().Single();
+            calendar.Value=new DateTime(2026,12,20);
+            Check(picker.Sources.Single().EndsWith("2026-12-20_2026-12-20.csv"),"daily picker resolves direct path");
+            picker.Display(Csv("SaleDate,Total\n2026-12-20,10"));
+            calendar.Value=calendar.Value.AddDays(1);
+            Check(picker.Ready==null && picker.Route.Tab=="21","date change invalidates preview");
+        }
+    }
     static void Run(string[] args) {
+        Routing();
         var one=Csv("ID,Amount,Note\n00123,150,\"a,b\"\n00002,200,\"two\nlines\"");
         Check((string)one.Values[0,0]=="00123" && (string)one.Values[0,2]=="a,b" && one.Count==2,"CSV quoting and IDs");
         Reject(()=>Csv("A,A\n1,2"),"distinct");
@@ -130,6 +171,27 @@ class PilotTests {
             Check(table.ListRows.Count==day.Count,"failed folder reads preserve original rows");
             Sheet.Replace(table,Reader.FixtureMany(port,current,day.Numeric,day.Headers));
             Check(table.ListRows.Count==245879 && Math.Abs((double)app.WorksheetFunction.Sum(table.ListColumns[10].DataBodyRange)-22625219.26)<0.005,"tracked refresh expands one day to full quarter");
+            book.Close(false);
+            book=app.Workbooks.Add();
+            book.ActiveSheet.Name="19";
+            foreach(int number in new[]{19,17,19}) {
+                var date=new DateTime(2026,12,number);
+                string source=DailyRoute.FindFile(paths,"s3://sales-test/1/",date);
+                var route=new DailyRoute(date,source,"SaleDate");
+                var rows=Reader.FixtureMany(port,new[]{source},null,null);
+                route.Validate(rows);
+                Template.Daily((object)book,route,rows,m=>true);
+                book.SaveAs(file,51);
+                book.Close(false);
+                book=app.Workbooks.Open(file);
+                dynamic target=book.Worksheets[route.Tab];
+                int count=number==19?2666:2668;
+                double expected=number==19?249591.38:249120.96;
+                Check(target.UsedRange.Rows.Count==count+1 && target.Range["J1"].Value2=="RevenueMYR" &&
+                    target.Range["A2"].Value2==route.Date &&
+                    Math.Abs((double)app.WorksheetFunction.Sum(target.Range["J2:J"+(count+1)])-expected)<0.005,
+                    "daily December "+number+" totals after reopen");
+            }
         } finally {
             try {if(book!=null) book.Close(false);} finally {app.Quit();}
             if(File.Exists(file)) File.Delete(file);
@@ -144,10 +206,41 @@ class PilotTests {
         Reject(refresh,"Record 3, column Revenue: expected decimal, found 'N/A'");
         Reject(refresh,"403");
     }
+    static void Automatic(object workbook) {
+        dynamic book=workbook;
+        Func<int,DailyRoute> route=d=>new DailyRoute(new DateTime(2026,12,d),"s3://sales-test/day.csv","SaleDate");
+        var rows=Csv("SaleDate,ID,Total,Note\n2026-12-19,001,42,=1+1\n2026-12-19,002,8,ok");
+        dynamic blank=book.Worksheets.Add();
+        blank.Name="19";
+        Template.Daily(workbook,route(19),rows,m=>true);
+        Check(blank.Range["A1"].Value2=="SaleDate" && blank.Range["B2"].Value2=="001" &&
+            blank.Range["D2"].Value2=="=1+1" && blank.Range["D2"].HasFormula==false &&
+            blank.AutoFilterMode && book.Application.ActiveWindow.FreezePanes,"automatic 19 fills blank sheet with safe headers, IDs and filters");
+        var earlier=Csv("SaleDate,Total\n2026-12-17,55");
+        int before=book.Sheets.Count;
+        Template.Daily(workbook,route(17),earlier,m=>false);
+        Check(book.Sheets.Count==before,"cancel leaves missing sheet absent");
+        Template.Daily(workbook,route(17),earlier,m=>true);
+        Check(book.Worksheets["17"].Range["B2"].Value2==55 && book.Worksheets["20"].Range["B5"].Value2=="edited",
+            "automatic 17 created without changing 20");
+        Template.Daily(workbook,route(19),Csv("SaleDate,ID,Total,Note\n2026-12-19,001,70,new"),m=>true);
+        Check(blank.Range["C2"].Value2==70 && blank.Range["C3"].Value2==null,"daily shrink");
+        Template.Daily(workbook,route(19),rows,m=>true);
+        Check(blank.Range["B3"].Value2=="002" && blank.AutoFilter.Range.Rows.Count==3,"daily growth and filters");
+        blank.Range["B2"].Value2="edited";
+        Reject(()=>Template.Daily(workbook,route(19),rows,m=>true),"have changed");
+        Reject(()=>Template.Daily(workbook,new DailyRoute(new DateTime(2027,1,19),"s3://sales-test/jan.csv","SaleDate"),
+            Csv("SaleDate,Total\n2027-01-19,55"),m=>true),"another reporting month");
+        dynamic busy=book.Worksheets.Add();
+        busy.Name="18";
+        busy.Range["M9"].Formula="=1+1";
+        Reject(()=>Template.Daily(workbook,route(18),Csv("SaleDate,Total\n2026-12-18,55"),m=>true),"not empty");
+    }
     static void Excel(Data data,Data update,Data again,int port) {
         dynamic app=Activator.CreateInstance(Type.GetTypeFromProgID("Excel.Application"));
         dynamic book=null;
-        string file=Path.Combine(Path.GetTempPath(),"SalesTest-"+Guid.NewGuid()+".xlsx");
+        string prefix="SalesTest-"+Guid.NewGuid()+"-";
+        string file=Path.Combine(Path.GetTempPath(),prefix+"2026-12.xlsx");
         try {
             app.Visible=false;app.DisplayAlerts=false;
             book=app.Workbooks.Add();
@@ -206,6 +299,22 @@ class PilotTests {
             sheet=book.Worksheets[tableSheet];table=sheet.ListObjects[Sheet.Name];
             Check(sheet.Cells[1,1].Value2=="s3://sales-test/sales.csv" && sheet.Cells[1,3].Value2=="TNT","reopen settings");
             Check(app.WorksheetFunction.Sum(table.ListColumns[2].DataBodyRange)==400,"reopen totals");
+            dynamic routed=book.Worksheets.Add();
+            routed.Name="08";
+            routed.Range["B4:C4"].Value2=new object[,]{{"SaleDate","Total"}};
+            routed.Range["B5:B8"].NumberFormat="@";
+            day.Activate();
+            Func<DateTime,DailyRoute> route=date=>new DailyRoute(date,"s3://sales-test/{date}.csv",
+                prefix+"{yyyy}-{MM}.xlsx","{dd}","B4:C8","SaleDate");
+            Reject(()=>route(new DateTime(2027,1,8)).Destination((object)book),"Open and activate");
+            Reject(()=>route(new DateTime(2026,12,9)).Destination((object)book),"Missing worksheet 09");
+            var eight=route(new DateTime(2026,12,8));
+            var dated=Csv("SaleDate,Total\n2026-12-08,42");
+            eight.Validate(dated);
+            Template.Import(eight.Destination((object)book),dated,m=>m.Contains("08") && m.Contains("$B$5:$C$5"));
+            Check(routed.Range["C5"].Value2==42 && day.Range["B5"].Value2=="edited" &&
+                book.ActiveSheet.Name=="20","date routing writes only the inactive day tab");
+            Automatic((object)book);
             if(Environment.GetEnvironmentVariable("SALES_REG_TEST")=="1")
                 Check(app.COMAddIns.Item("Sales.S3Excel").Connect,"Excel connected add-in");
         } finally {

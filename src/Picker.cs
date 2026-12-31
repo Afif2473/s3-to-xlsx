@@ -48,6 +48,8 @@ namespace Sales {
         }
     }
 
+    internal enum ImportMode { Table, Refresh, Selection, DatedTemplate, Daily }
+
     internal sealed class SourcePicker : Form {
         readonly TextBox id=new TextBox(),secret=new TextBox(),token=new TextBox(),region=new TextBox(),prefix=new TextBox(),path=new TextBox();
         readonly ComboBox bucket=new ComboBox();
@@ -87,9 +89,19 @@ namespace Sales {
             Controls.Add(b);
         }
         readonly bool template;
-        internal SourcePicker(bool template=false) {
-            this.template=template;
-            Text="S3  |  Import CSV files";
+        readonly bool daily;
+        readonly bool automatic;
+        internal readonly DateTimePicker SalesDay=new DateTimePicker{Format=DateTimePickerFormat.Custom,
+            CustomFormat="yyyy-MM-dd",Value=DailyRoute.Yesterday(DateTime.Now)};
+        readonly TextBox dateHeader=new TextBox{Text="SaleDate"};
+        TreeNode dailyNode;
+        string dailyError;
+        internal DailyRoute Route {get;private set;}
+        internal SourcePicker(ImportMode mode=ImportMode.Table) {
+            automatic=mode==ImportMode.Daily;
+            daily=mode==ImportMode.DatedTemplate;
+            template=mode==ImportMode.Selection || daily || automatic;
+            Text=automatic?"S3  |  Daily Import":daily?"S3  |  Import by Date":"S3  |  Import CSV files";
             AutoScaleMode=AutoScaleMode.Dpi;
             Font=new Font("Segoe UI",9);
             BackColor=Color.White;
@@ -101,19 +113,30 @@ namespace Sales {
             Field("Access key ID",id,18,12,218);
             Field("Secret key",secret,250,12,294);
             Field("Session token (optional)",token,558,12,284);
-            var connect=new Button();
-            Command(connect,"Connect",855,28,136,Discover);
-            Field("Bucket",bucket,18,73,340);
-            Field("Region",region,372,73,154);
-            Field("Folder prefix (optional)",prefix,540,73,302);
-            Command(new Button(),"Browse folders",855,89,136,Browse);
-            Command(new Button(),"Track selected folder",18,145,180,()=>Track(Tree.SelectedNode));
-            Command(new Button(),"Select all",206,145,98,()=>CheckAll(true));
-            Command(new Button(),"Clear",310,145,70,()=>CheckAll(false));
-            Tree.SetBounds(18,185,362,288);
-            Tree.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Bottom;
-            Tree.ItemHeight=23;
-            Controls.Add(Tree);
+            if(!daily) {
+                Command(new Button(),"Connect",855,28,136,Discover);
+                Field("Bucket",bucket,18,73,340);
+                Field("Region",region,372,73,154);
+                Field("Folder prefix (optional)",prefix,540,73,302);
+                Command(new Button(),"Browse folders",855,89,136,Browse);
+                if(automatic) {
+                    Tree.CheckBoxes=false;
+                    Tree.HideSelection=false;
+                    Field("Sales date",SalesDay,18,127,172);
+                    Field("Date column",dateHeader,205,127,175);
+                    Tree.AfterSelect+=(s,e)=>{if(!checking) SelectDaily(e.Node);};
+                    SalesDay.ValueChanged+=delegate{SelectDaily(dailyNode);};
+                    dateHeader.TextChanged+=delegate{SelectDaily(dailyNode);};
+                } else {
+                    Command(new Button(),"Track selected folder",18,145,180,()=>Track(Tree.SelectedNode));
+                    Command(new Button(),"Select all",206,145,98,()=>CheckAll(true));
+                    Command(new Button(),"Clear",310,145,70,()=>CheckAll(false));
+                }
+                Tree.SetBounds(18,185,362,288);
+                Tree.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Bottom;
+                Tree.ItemHeight=23;
+                Controls.Add(Tree);
+            }
             summary=LabelAt("Preview the selected files before importing.",395,153,596);
             grid.SetBounds(395,185,596,288);
             grid.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right|AnchorStyles.Bottom;
@@ -124,12 +147,13 @@ namespace Sales {
             Controls.Add(grid);
             direct=LabelAt(DirectHint,18,488,973);
             direct.AutoEllipsis=true;
+            path.Name="DirectPath";
             path.SetBounds(18,511,973,26);Controls.Add(path);
             status=LabelAt("",18,557,635);
             status.Height=70;
             status.ForeColor=Color.FromArgb(24,75,105);
             Command(preview,"Preview",666,573,135,Preview);
-            Command(import,template?"Review destination":"Import into Excel",813,573,178,null);
+            Command(import,this.template?"Review destination":"Import into Excel",813,573,178,null);
             import.DialogResult=DialogResult.OK;
             import.BackColor=Color.FromArgb(15,100,78);import.ForeColor=Color.White;
             foreach(Control c in new Control[]{direct,path,status}) c.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
@@ -148,6 +172,11 @@ namespace Sales {
             };
             path.TextChanged+=delegate {
                 if(checking) return;
+                if(automatic) {
+                    Tree.SelectedNode=null;
+                    SelectDaily(null);
+                    return;
+                }
                 if(path.Text.Length>0) CheckAll(false);
                 Changed();
             };
@@ -167,7 +196,60 @@ namespace Sales {
                 }
                 Changed();
             };
+            if(daily) DailyFields();
+            else Changed();
+        }
+        internal void SelectDaily(TreeNode node) {
+            dailyNode=node;
+            checking=true;
+            Route=null;
+            dailyError=null;
+            try {
+                if(node!=null) {
+                    path.Clear();
+                    if(node.Tag==null && !node.Name.StartsWith(prefix.Text,StringComparison.Ordinal))
+                        throw new InvalidDataException("Choose a folder within the listed prefix.");
+                    string key=(string)node.Tag ?? DailyRoute.FindFile(leaves.Select(t=>(string)t.Tag).ToArray(),node.Name,SalesDay.Value);
+                    path.Text="s3://"+bucket.Text.Trim()+"/"+key;
+                }
+                if(path.Text.Trim()!="") Route=new DailyRoute(SalesDay.Value,path.Text.Trim(),dateHeader.Text);
+            } catch(InvalidDataException e) {dailyError=e.Message;}
+            finally {checking=false;}
             Changed();
+        }
+        void DailyFields() {
+            path.ReadOnly=true;
+            var day=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="yyyy-MM-dd",
+                Value=DailyRoute.Yesterday(DateTime.Now)};
+            var source=new TextBox{Text=DailyRoute.DemoPath};
+            var book=new TextBox{Text="{MMMM} {yyyy}.xlsx"};
+            var tab=new TextBox{Text="{dd}"};
+            var address=new TextBox{Text="A4:K3004"};
+            var column=new TextBox{Text="SaleDate"};
+            Field("Region",region,855,12,136);
+            Field("S3 path pattern   |   Replace YOUR-BUCKET and adjust the key if needed",source,18,73,973);
+            Field("Sales date (defaults to yesterday on this PC)",day,18,145,360);
+            Field("Active workbook pattern including extension",book,18,207,360);
+            Field("Sheet pattern",tab,18,269,150);
+            Field("Range with headers",address,185,269,193);
+            Field("CSV date column (yyyy-MM-dd)",column,18,331,360);
+            LabelAt("{date} = yyyy-MM-dd     {MMMM} = January",18,404,360);
+            LabelAt("{yyyy} = 2026   {MM} = 01   {dd} = 08   {d} = 8",18,428,360);
+            Action update=delegate {
+                Route=null;
+                try {
+                    Route=new DailyRoute(day.Value,source.Text,book.Text,tab.Text,address.Text,column.Text);
+                    path.Text=Route.Path;
+                    Changed();
+                } catch(InvalidDataException e) {
+                    path.Clear();
+                    Changed();
+                    status.Text=e.Message;
+                }
+            };
+            day.ValueChanged+=delegate{update();};
+            foreach(var input in new[]{source,book,tab,address,column}) input.TextChanged+=delegate{update();};
+            update();
         }
         static void CheckBranch(TreeNode node,bool value) {
             node.Checked=value;
@@ -183,6 +265,7 @@ namespace Sales {
             Changed();
         }
         void ClearFiles() {
+            if(automatic) {dailyNode=null;Route=null;dailyError=null;}
             leaves.Clear();Tree.Nodes.Clear();path.Clear();Changed();
         }
         internal void Track(TreeNode node) {
@@ -203,6 +286,20 @@ namespace Sales {
             int count=Sources.Length;
             preview.Enabled=count>0 && count<=Reader.MaxFiles && RegionCode!="";
             summary.Text="Preview shows up to 100 rows from the combined table.";
+            if(automatic) {
+                direct.Text="Selected CSV or direct S3 path (enter its region to skip discovery)";
+                preview.Enabled=Route!=null && RegionCode!="";
+                status.Text=dailyError ?? (Route==null?"Click a folder or CSV, or paste one S3 path. Yesterday is based on this PC.":
+                    "Sales date "+Route.Date+"   |   Worksheet "+Route.Tab+" in the active workbook. Preview to check all rows.");
+                return;
+            }
+            if(daily) {
+                direct.Text="Resolved S3 path";
+                preview.Enabled=Route!=null && RegionCode!="";
+                status.Text=Route==null?"Check the date and patterns.":
+                    Route.Workbook+" / "+Route.Tab+" / "+Route.Address+"\nEnter credentials and region, then preview.";
+                return;
+            }
             status.Text=count==0?"Connect and browse, or enter a direct path. Credentials stay in this Excel session.":
                 count>Reader.MaxFiles?"Choose up to 1,000 files.":count+" selected. Click Preview to validate every row. Paths and data are saved in the workbook.";
         }
@@ -255,8 +352,12 @@ namespace Sales {
                 }
                 foreach(var node in folders.Values)
                     if(node.Nodes.Cast<TreeNode>().Any(n=>n.Tag==null)) node.Expand();
-                if(leaves.Count==1) {leaves[0].Checked=true;leaves[0].EnsureVisible();}
+                if(!automatic && leaves.Count==1) {leaves[0].Checked=true;leaves[0].EnsureVisible();}
             } finally {Tree.EndUpdate();}
+            if(automatic) {
+                status.Text=keys.Length==0?"No CSV files found. Check the prefix.":"Click a folder to find the selected date, or choose a specific CSV.";
+                return;
+            }
             if(keys.Length!=1) status.Text=keys.Length==0?"No CSV files found. Check the prefix.":keys.Length+" files found. Check boxes for fixed files, or click a folder name and choose Track selected folder.";
         }
         void Preview() {
@@ -266,7 +367,12 @@ namespace Sales {
                 throw new InvalidDataException("Choose one daily CSV without folder tracking.");
             string code=RegionCode;
             Changed(true);
-            var data=Work.Run("Checking selected files",paths.Length,p=>Reader.FetchMany(paths,code,login,null,null,p));
+            var route=Route;
+            var data=Work.Run("Checking selected files",paths.Length,p=>{
+                var result=Reader.FetchMany(paths,code,login,null,null,p);
+                if(route!=null) route.Validate(result);
+                return result;
+            });
             Display(data);
         }
         internal void Display(Data data) {
@@ -281,6 +387,8 @@ namespace Sales {
             summary.Text=String.Format("{0:N0} files   |   {1:N0} rows   |   {2} columns   |   First {3} rows",Sources.Length,data.Count,data.Headers.Length,shown);
             status.Text=data.DifferentColumns?"Column sets differ. Matched by name and left missing values blank.":"All files validated. Import writes this selection into one new S3Sales table.";
             if(template) status.Text="Choose one daily CSV. Review the selected destination before writing.";
+            if(daily) status.Text=Route.Date+" verified for all rows. Review "+Route.Workbook+" / "+Route.Tab+" / "+Route.Address;
+            if(automatic) status.Text=Route.Date+" verified for all rows. Review worksheet "+Route.Tab+" before writing.";
             Ready=data;import.Enabled=true;
         }
     }

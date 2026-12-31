@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 using System.Globalization;
 
 namespace Sales {
-    internal static class Template {
+    internal static partial class Template {
         const string Marker="S3TemplateV1";
 
         // Include cell types and boundaries so blank cells and numeric IDs remain distinct.
@@ -23,7 +23,7 @@ namespace Sales {
             }
         }
 
-        internal static void Import(object selection,Data data,Func<string,bool> confirm) {
+        internal static void Import(object selection,Data data,Func<string,bool> confirm,string dailyDate=null) {
             dynamic area=selection;
             if(area==null || area.Areas.Count!=1)
                 throw new InvalidDataException("Select one rectangle including the header row.");
@@ -47,7 +47,7 @@ namespace Sales {
             dynamic marker=null;
             foreach(dynamic item in sheet.CustomProperties)
                 if(item.Name==Marker) marker=item;
-            string anchor=area.Cells[1,1].Address+"|"+cols+"|";
+            string anchor=(dailyDate==null?"":"daily:"+dailyDate+":")+area.Cells[1,1].Address+"|"+cols+"|";
             int old=0;
             string saved=null;
             if(marker!=null) {
@@ -64,7 +64,8 @@ namespace Sales {
             if(!Object.Equals(used.MergeCells,false) || !Object.Equals(used.HasFormula,false))
                 throw new InvalidDataException("Merged cells and formulas cannot be overwritten.");
             for(int j=0;j<cols;j++) {
-                object format=block.Columns[j+1].NumberFormat;
+                if(dailyDate!=null && old==0) break;
+                object format=block.Resize[dailyDate==null?count:old,cols].Columns[j+1].NumberFormat;
                 bool text=Object.Equals(format,"@");
                 if(!(format is string) || (data.Numeric[j] ? text : !text))
                     throw new InvalidDataException("Use a uniform "+(data.Numeric[j]?"numeric":"Text")+
@@ -83,6 +84,9 @@ namespace Sales {
             bool events=app.EnableEvents;
             app.EnableEvents=false;
             try {
+                if(dailyDate!=null && data.Count>old)
+                    for(int j=0;j<cols;j++)
+                        block.Cells[old+1,j+1].Resize[data.Count-old,1].NumberFormat=data.Numeric[j]?"General":"@";
                 string expected=Fingerprint(data.Values,data.Headers);
                 target.Value2=data.Values;
                 if(!Object.Equals(target.HasFormula,false) ||

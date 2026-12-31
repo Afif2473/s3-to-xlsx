@@ -1,4 +1,4 @@
-# S3 to Excel | v0.4 development for Windows
+# S3 to Excel | v0.5.1 development for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -26,7 +26,7 @@ Already working in the source project? You can use the **bin** folder containing
 ```
 
 4. Wait for **Installed for current user at** followed by a folder path. You can now close PowerShell.
-5. Open desktop Excel and choose **Blank workbook**. Look for the **S3** tab along the top. Click it to see **Import CSVs**, **Refresh from S3**, and **Forget credentials**.
+5. Open desktop Excel and choose **Blank workbook**. Check the **S3** tab for **Import CSVs**, **Import to Selection**, **Daily Import**, **Refresh from S3** and **Forget credentials**.
 
 **If you only wanted to check installation, stop here.** No Python or AWS setup is needed for these steps.
 
@@ -87,6 +87,48 @@ Use a saved, disposable copy of your report. This manual command leaves the choi
 5. After approval, verify the totals and save the copy in its original format. Repeat the same command with the same top-left header for corrections. Include all previously imported rows in your selection. A shorter replacement clears only the surplus imported cells.
 
 Each sheet supports one managed input area. A worksheet custom property records its position, dimensions and a checksum of headers and values. Manual value changes block replacement. No S3 path or credentials are stored by this command. **Refresh from S3** still applies only to S3Sales. Recovery after a write error is best effort. If recovery fails, close without saving and reopen the backup.
+
+## 6. Daily Import into a blank workbook
+
+Open a blank workbook or a disposable copy of the monthly report. Any filename works. The add-in uses the active workbook and builds the day sheet from the CSV. You can start on Summary.
+
+1. Choose **S3 > Daily Import** using the main button. Enter your access key ID, secret and optional session token. Click **Connect**, choose the bucket and check the detected region.
+2. Click **Browse folders**. For the demo, click the folder name `day/` under `1/csv/daily-sales/`. Enter a narrower folder prefix before browsing if the listing is too large.
+3. Select the **Sales date**. It defaults to yesterday on this PC. Leave **Date column** at `SaleDate` for the demo. The selected folder and its subfolders are searched for one CSV filename containing the date in yyyy-MM-dd form. Repeated copies of the same date are allowed. A date range is excluded. If multiple files match, narrow the folder or click one file. If a naming scheme differs, choose a file directly.
+4. Check the resolved path. Click **Preview**. Every row must have the selected ISO date in the specified column. With no listing permissions, enter credentials, the region and one exact S3 path directly and use Preview.
+5. Click **Review destination**. Confirm the workbook, month, day and row count before selecting **Yes**. The add-in creates the missing tab or fills an empty one. It adds CSV headers at A1, text and numeric formatting, column widths, filter controls and a frozen header. Check the totals and save the workbook yourself.
+
+### Verify two fresh days with the synthetic demo
+
+Start with an empty tab named **19** and no **17** tab. Keep any previously populated **20** tab as a control. Run the steps above for each day. Use a separate summary cell to check the sum, for example `=ROUND(SUM('19'!J:J),2)`.
+
+| Select | Expected tab | Data rows | Revenue (RM) |
+| --- | --- | ---: | ---: |
+| 2026-12-19 | Fill 19 | 2,666 | 249,591.38 |
+| 2026-12-17 | Create 17 | 2,668 | 249,120.96 |
+
+Save, reopen and repeat the 19th. Expect the same totals and an unchanged tab 20. Use **Daily Import** again for corrections. **Refresh from S3** applies to S3Sales only.
+
+The first automatic import establishes the reporting month. The add-in checks dates recorded on automatically managed tabs on later runs. Confirm the month yourself on the first run, especially in a workbook containing older reports. Existing unmanaged content, active filters, changed imported values and conflicting months stop the write. Clear active filter criteria before retrying. If a tab has prepared headers, use one of the template commands. Daily settings are per run. No scheduled jobs or background uploads are created.
+
+## 7. Route a daily CSV to a prepared template
+
+**Import by Date** defaults to yesterday using the PC's local calendar. You can select any sales date for a correction. The command reads one exact S3 key without listing the bucket. You open and save the report yourself. The settings apply to this import only.
+
+1. Open a disposable copy named **December 2026 - Test.xlsx**. Prepare visible sheet **20** as in section 5. For the generated quarter demo, use the 11 CSV headers in A4:K4. Format A5:E3004, G5:G3004 and K5:K3004 as Text. Use General or Number for the other input cells. Start on another sheet in this workbook.
+2. Open the **Daily Import** dropdown and choose **Import by Date (prepared template)**. Enter the test credentials and bucket region. Replace `YOUR-BUCKET` in the S3 path pattern. Adjust the key pattern to match your test files.
+3. Set **Sales date** to `2026-12-20`, **Active workbook pattern** to `{MMMM} {yyyy} - Test.xlsx`, **Sheet pattern** to `{dd}`, **Range with headers** to `A4:K3004` and **CSV date column** to `SaleDate`.
+4. Check that the resolved path ends in `year=2026/month=12/dailysales_2026-12-20_2026-12-20.csv`. Choose **Preview**. Every row must contain the selected date as yyyy-MM-dd in the specified column. Changing a setting requires a fresh preview.
+5. Click **Review destination**. For the generated file, expect sheet **20**, cells **A5:K2680** and 2,676 rows. Choose **Yes**, switch to **20** and verify `=ROUND(SUM(J5:J3004),2)` gives 245,632.37. Save only after checking the result.
+
+| Token | Meaning for 8 December 2026 |
+| --- | --- |
+| `{date}` | 2026-12-08 |
+| `{yyyy}` | 2026 |
+| `{MMMM}` or `{MM}` | December (English) or 12 |
+| `{dd}` or `{d}` | 08 or 8 |
+
+Include the full date in the S3 pattern, month and year in the workbook pattern, and day in the sheet pattern. For example, a 1 January run defaults to 31 December of the prior year. Activate the December workbook first. A mismatched filename, missing or hidden tab, conflicting cells or incorrect CSV dates stop the import. Use **Import to Selection** for files without an ISO sales date column. Scheduled execution remains planned.
 
 ## Troubleshooting
 
