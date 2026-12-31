@@ -81,3 +81,5 @@ with HTTPServer(('127.0.0.1',0),Fixture) as server:
         assert not server.steps
     finally:
         server.shutdown()
+
+subprocess.run([sys.executable, Path(__file__).with_name('runner.py'), *sys.argv[1:]],check=True)

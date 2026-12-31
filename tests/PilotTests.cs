@@ -12,6 +12,47 @@ class PilotTests {
     }
     [STAThread]
     static int Main(string[] args) {
+        if(args.Length==2 && args[0]=="--live-offer") {
+            return LiveReport.Request(Guid.ParseExact(args[1],"N").ToString("N"),new DateTime(2026,12,17),false);
+        }
+        if(args.Length==1 && args[0]=="--live-test") {
+            dynamic app=Activator.CreateInstance(Type.GetTypeFromProgID("Excel.Application"));
+            try {app.Visible=false;app.DisplayAlerts=false;LockedExcel((object)app);}
+            catch(Exception e) {Console.WriteLine(e);return 1;}
+            finally {app.Quit();}
+            return 0;
+        }
+        if(args.Length==1 && args[0]=="--credential-test") {
+            var entry=AutomationCredential.NewTestEntry();
+            var fake=new Login{Id="synthetic",Secret=Guid.NewGuid().ToString(),Token=Guid.NewGuid().ToString()};
+            try {
+                Check(entry.Read()==null,"new test credential absent");
+                entry.Save(fake);
+                var read=entry.Read();
+                Check(read.Id==fake.Id && read.Secret==fake.Secret && read.Token==fake.Token,"automation vault round trip");
+                fake.Secret=Guid.NewGuid().ToString();
+                fake.Token=null;
+                entry.Save(fake);
+                Check(entry.Read().Secret==fake.Secret && entry.Read().Token=="","rotation removes previous token");
+                Reject(()=>entry.Save(new Login{Id="synthetic",Secret=new string('x',2600)}),"storage limits");
+                Check(entry.Read().Secret==fake.Secret,"oversized update preserves existing entry");
+            } finally {entry.Forget();}
+            Check(entry.Read()==null,"temporary credential deleted");
+            return 0;
+        }
+        if(args.Length==1 && args[0]=="--disabled-task-test") {
+            var task=new DailyTask(Path.Combine(Path.GetDirectoryName(typeof(PilotTests).Assembly.Location),"Sales.Runner.exe"),
+                " Test "+Guid.NewGuid().ToString("N"));
+            try {
+                Check(task.Status()=="No daily task","no previous test task");
+                task.Register("2099-01-01T03:10:00+08:00",Guid.NewGuid().ToString("N"),false);
+                Check(task.Status()=="Task disabled","disabled per-user task registered");
+                task.Register("2099-01-01T04:00:00",Guid.NewGuid().ToString("N"),false);
+                Check(task.Status()=="Task disabled","disabled task updated");
+            } finally {task.Remove();}
+            Check(task.Status()=="No daily task","test task removed");
+            return 0;
+        }
         try {Run(args);return 0;}
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
@@ -94,7 +135,89 @@ class PilotTests {
             }
         } finally {if(File.Exists(file)) File.Delete(file);}
     }
+    static void Automation() {
+        string root=Path.Combine(Path.GetTempPath(),"S3Automation-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try {
+            var source=new DailySource("sales-test","us-east-1","daily/","SaleDate");
+            var plan=new AutomationPlan{Folder=root,SourceId=AutomationPlan.Identify(source),Enabled=true,Profile="synthetic-profile"};
+            plan.Validate();
+            string config=Path.Combine(root,"schedule.txt");
+            DailySource.WriteSettings(config,plan.Lines().Take(11).ToArray());
+            plan=AutomationPlan.Load(config);
+            Check(plan.Enabled && !plan.UseVault && plan.Profile=="synthetic-profile" && plan.SourceId==AutomationPlan.Identify(source) &&
+                plan.SourceId!=AutomationPlan.Identify(new DailySource("sales-test","us-east-1","other/","SaleDate")),
+                "schedule pinned to daily source");
+            plan.Profile="";
+            Data noData;
+            Check(LiveReport.Fetch(plan,source,DateTime.Today,new Login(),out noData)==12 && noData==null,
+                "automation fetch fails safely without credentials");
+            plan.UseVault=true;
+            DailySource.WriteSettings(config,plan.Lines());
+            plan=AutomationPlan.Load(config);
+            Check(plan.UseVault && plan.Profile=="" && File.ReadAllLines(config).Length==12,"vault selection persists as a flag");
+            var failure=new InvalidDataException("PRIVATE_FIXTURE");
+            failure.Data["S3Code"]="AccessDenied";
+            Check(AutomationPlan.AwsFailure(failure,3)==19 && AutomationPlan.AwsFailure(failure,22)==20,
+                "separate list and object permission diagnostics");
+            failure.Data["S3Code"]="PRIVATE_FIXTURE";
+            Check(AutomationPlan.AwsFailure(failure,3)==3,"unknown SDK messages excluded");
+            AutomationPlan.Record(root,DateTime.Today,true,1,12);
+            Check(AutomationPlan.History(root)[0].Contains("[12] AWS environment credentials missing"),"missing environment credentials in history");
+            DateTime run=new DateTime(2026,12,31,19,10,0,DateTimeKind.Utc);
+            Check(plan.RefreshDate(run.AddMinutes(-1))==new DateTime(2026,12,31),
+                "refresh uses current Malaysia day and offset before scheduled time");
+            DateTime day=plan.DueDate(run);
+            Check(day==new DateTime(2026,12,31) && plan.Output(day)==Path.Combine(root,"Sales-2026-12.xlsx") &&
+                plan.Start(run.AddMinutes(-1))=="2027-01-01T03:10:00+08:00","Malaysia schedule and previous December report");
+            Check(plan.DueDate(run.AddHours(23))==day && plan.DueDate(run.AddHours(49))==day.AddDays(2),
+                "delayed start chooses most recent due date");
+            plan.Pattern="../invalid.xlsx";
+            Reject(plan.Validate,"monthly");
+            plan.Pattern="Sales-{yyyy}-{MM}.xlsx";
+            plan.Interval=60;
+            Reject(plan.Validate,"90 minutes");
+            plan.Interval=1;
+            int count=0,wait=0;
+            Func<bool> current=()=>true;
+            Action<int> delay=ms=>wait+=ms;
+            int result=plan.Execute(root,day,false,()=>{
+                string[] listing=++count<3?new string[0]:new[]{"daily/2026-12-31.csv"};
+                return DailyRoute.FindFile(listing,"daily/",day,true)==null?7:0;
+            },current,delay);
+            Check(result==0 && count==3 && wait==120000,"late file succeeds on third attempt without real delays");
+            Check(plan.Execute(root,day,false,()=>++count,current,delay)==0 && count==3,"duplicate scheduled success skipped");
+            Check(plan.Execute(root,day,true,()=>0,current,delay)==0,"explicit manual correction allowed");
+            day=day.AddDays(1);
+            count=0;
+            Check(plan.Execute(root,day,false,()=>{count++;return 7;},current,delay)==10 && count==6,"late file retry limit");
+            count=0;
+            Check(plan.Execute(root,day,false,()=>{count++;return AutomationPlan.Locked;},current,delay)==31 &&
+                count==6,"locked report stops after six attempts");
+            count=0;
+            Check(plan.Execute(root,day,true,()=>{count++;return AutomationPlan.Locked;},current,delay)==31 &&
+                count==1,"Run now reports locks immediately");
+            count=0;
+            Check(plan.Execute(root,day,false,()=>{count++;return AutomationPlan.OutputFailure(new UnauthorizedAccessException(),5);},
+                current,delay)==32 && count==1,"permission denial never retries");
+            Check(AutomationPlan.OutputFailure(new IOException(),5)==29,"unrelated I/O errors do not count as locks");
+            count=0;
+            Check(plan.Execute(root,day,false,()=>{count++;return 4;},current,delay)==4 && count==1,"validation failure does not retry");
+            Check(plan.Execute(root,day,false,()=>0,()=>false,delay)==2,"changed schedule prevents write");
+            bool active=true;
+            Check(plan.Execute(root,day,false,()=>7,()=>active,ms=>active=false)==2,"disabled waiting job stops retrying");
+            Check(plan.Execute(root,day,false,()=>plan.Execute(root,day,true,()=>0,current,delay),current,delay)==8,
+                "overlapping run excluded");
+            Check(AutomationPlan.History(root).All(line=>!line.Contains(root) && !line.Contains(source.Bucket)),
+                "history excludes workbook and source paths");
+        } finally {
+            foreach(string name in new[]{"schedule.txt","last-daily-success.txt","automation-history.txt"})
+                File.Delete(Path.Combine(root,name));
+            Directory.Delete(root);
+        }
+    }
     static void Routing() {
+        Automation();
         Mapping();
         Preferences();
         string path=DailyRoute.DemoPath.Replace("YOUR-BUCKET","sales-test");
@@ -148,7 +271,13 @@ class PilotTests {
         if(args.Length==0) return;
         int port=int.Parse(args[0]);
         Reject(()=>Reader.FixtureBuckets(port),"403 AccessDenied");
-        Reject(()=>Reader.FixtureBuckets(port),"403 InvalidAccessKeyId");
+        Reject(()=>{
+            try {Reader.FixtureBuckets(port);}
+            catch(InvalidDataException e) {
+                Check(AutomationPlan.AwsFailure(e,3)==16,"AWS service code survives SDK isolation");
+                throw;
+            }
+        },"403 InvalidAccessKeyId");
         Reject(()=>Reader.FixtureBuckets(port),"403 SignatureDoesNotMatch");
         var buckets=Reader.FixtureBuckets(port);
         Check(buckets.Length==2 && buckets[1][0]=="sales-test" && buckets[1][1]=="ap-southeast-2","paginated bucket discovery and Sydney region");
@@ -343,6 +472,105 @@ class PilotTests {
         busy.Range["M9"].Formula="=1+1";
         Reject(()=>Template.Daily(workbook,route(18),Csv("SaleDate,Total\n2026-12-18,55"),m=>true),"not empty");
     }
+    static void LiveExcel(object application,object workbook,object second,string root) {
+        dynamic book=workbook,other=second,app=application;
+        var source=new DailySource("sales-test","us-east-1","demo/","SaleDate");
+        var plan=new AutomationPlan{Folder=root,SourceId=AutomationPlan.Identify(source),Enabled=true};
+        var date=new DateTime(2026,12,17);
+        var route=new DailyRoute(date,"","SaleDate");
+        var data=Csv("SaleDate,Total\n2026-12-17,42");
+        var correction=Csv("SaleDate,Total\n2026-12-17,51");
+        string config=Path.Combine(root,Path.GetFileName(AutomationPlan.FileName));
+        string folder=Path.Combine(root,Path.GetFileName(DailySource.DefaultFile));
+        DailySource.WriteSettings(config,plan.Lines());
+        DailySource.WriteSettings(folder,source.Lines());
+        try {
+            app.WindowState=-4140;
+            app.Visible=true;
+            book.Windows[1].Visible=true;
+            other.Activate();
+            Check(app.ActiveWorkbook.Name==other.Name,"other workbook starts active");
+            using(var live=new LiveReport(application,root,()=>data)) {
+                var request=System.Threading.Tasks.Task.Run(()=>plan.Execute(root,date,false,()=>{
+                    var start=new System.Diagnostics.ProcessStartInfo(typeof(PilotTests).Assembly.Location,
+                        "--live-offer "+plan.Version){UseShellExecute=false,CreateNoWindow=true};
+                    using(var child=System.Diagnostics.Process.Start(start)) {
+                        if(!child.WaitForExit(25000)) throw new TimeoutException();
+                        return child.ExitCode;
+                    }
+                },()=>true,System.Threading.Thread.Sleep));
+                for(int i=0;i<200 && !request.IsCompleted;i++) {
+                    System.Windows.Forms.Application.DoEvents();
+                    System.Threading.Thread.Sleep(100);
+                }
+                Check(!File.Exists(Path.Combine(root,"last-daily-success.txt")),"unsaved live change has no disk success marker");
+                Check(request.IsCompleted && request.Result==33,"scheduled live import into open report");
+            }
+            Check(book.Worksheets["17"].Cells[2,2].Value2==42,"live day value");
+            Check(book.ActiveSheet.Name=="30","original report tab restored");
+            Check(app.ActiveWorkbook.Name==other.Name,"active workbook restored");
+            Check(!book.Saved && !other.Saved,"preserves unsaved changes");
+            Check(LiveReport.Apply(workbook,route,data,null)==34,"skip identical live day");
+            Check(LiveReport.Apply(workbook,route,correction,null)==35 &&
+                LiveReport.Apply(workbook,route,correction,m=>false)==37 &&
+                book.Worksheets["17"].Cells[2,2].Value2==42,"defer or cancel live correction");
+            Check(LiveReport.Apply(workbook,route,correction,m=>true)==33 &&
+                book.Worksheets["17"].Cells[2,2].Value2==51,"approved live correction");
+            book.Worksheets["17"].Cells[2,2].Value2=999;
+            Check(LiveReport.Apply(workbook,route,data,m=>true)==36 &&
+                book.Worksheets["17"].Cells[2,2].Value2==999,"protect analyst edits on open day");
+            book.Activate();
+        } finally {app.Visible=false;File.Delete(config);File.Delete(folder);}
+    }
+
+    static void LockedExcel(object application) {
+        dynamic app=application,other=null,report=null;
+        string root=Path.Combine(Path.GetTempPath(),"SalesLock-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var plan=new AutomationPlan{Folder=root,Attempts=2,Interval=1};
+        var day=new DateTime(2026,12,29);
+        var route=new DailyRoute(day,"","SaleDate");
+        var data=Csv("SaleDate,Total\n2026-12-29,42");
+        string file=plan.Output(day);
+        try {
+            other=app.Workbooks.Add();
+            other.ActiveSheet.Range["A1"].Value2="unsaved";
+            report=app.Workbooks.Add();
+            report.ActiveSheet.Name="30";
+            report.ActiveSheet.Range["A1"].Value2="existing";
+            report.SaveAs(file,51);
+            report.ActiveSheet.Range["A1"].Value2="analyst edit";
+            LiveExcel(application,(object)report,(object)other,root);
+            int calls=0;
+            int result=plan.Execute(root,day,false,()=>{
+                calls++;
+                try {
+                    ReportFile.CheckAvailability(file);
+                    ReportFile.Write(file,route,data,()=>{});
+                    return 0;
+                } catch(Exception e) {return AutomationPlan.OutputFailure(e,5);}
+            },()=>true,ms=>{
+                if(report==null) return;
+                Check(report.ActiveSheet.Range["A1"].Value2=="analyst edit" && !report.Saved,
+                    "locked report remains open with unsaved edits");
+                // Simulate the analyst explicitly saving and closing only the report.
+                report.Save();report.Close(false);report=null;
+            });
+            Check(result==0 && calls==2 && AutomationPlan.History(root).Any(s=>s.Contains("[30]")),
+                "lock retry succeeds while Excel stays open");
+            Check(other.ActiveSheet.Range["A1"].Value2=="unsaved" && !other.Saved,"other open workbook untouched");
+            report=app.Workbooks.Open(file);
+            Check(report.Worksheets["29"].Range["B2"].Value2==42 &&
+                report.Worksheets["30"].Range["A1"].Value2=="analyst edit","new day and analyst edits both preserved");
+        } finally {
+            if(report!=null) report.Close(false);
+            if(other!=null) other.Close(false);
+            File.Delete(file);
+            File.Delete(Path.Combine(root,"last-daily-success.txt"));
+            File.Delete(Path.Combine(root,"automation-history.txt"));
+            Directory.Delete(root);
+        }
+    }
     static void Excel(Data data,Data update,Data again,int port) {
         dynamic app=Activator.CreateInstance(Type.GetTypeFromProgID("Excel.Application"));
         dynamic book=null;
@@ -350,6 +578,7 @@ class PilotTests {
         string file=Path.Combine(Path.GetTempPath(),prefix+"2026-12.xlsx");
         try {
             app.Visible=false;app.DisplayAlerts=false;
+                LockedExcel((object)app);
             book=app.Workbooks.Add();
             dynamic table=Sheet.Create(book,"s3://sales-test/sales.csv","us-east-1",data);
             dynamic sheet=table.Parent;
