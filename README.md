@@ -1,4 +1,4 @@
-# S3 to Excel | v0.5.1 development for Windows
+# S3 to Excel | v0.5.2 development for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -98,6 +98,16 @@ Open a blank workbook or a disposable copy of the monthly report. Any filename w
 4. Check the resolved path. Click **Preview**. Every row must have the selected ISO date in the specified column. With no listing permissions, enter credentials, the region and one exact S3 path directly and use Preview.
 5. Click **Review destination**. Confirm the workbook, month, day and row count before selecting **Yes**. The add-in creates the missing tab or fills an empty one. It adds CSV headers at A1, text and numeric formatting, column widths, filter controls and a frozen header. Check the totals and save the workbook yourself.
 
+### Remember a daily folder on this PC
+
+1. In **Daily Import**, connect and browse once. Click a folder name such as `day/` and check the date column. Choose **Save folder**. Saving a parent folder lets the add-in find files in new month and year subfolders. Selecting a folder by itself saves nothing.
+2. Next time, open **Daily Import**, check the saved location, enter your credentials and select the sales date. Click **Use saved folder**. You can skip **Connect** and **Browse folders**. The add-in lists the saved prefix again and looks for the selected date. If there are multiple matches, click one file in the tree.
+3. Verify the resolved path, click **Preview**, then **Review destination**. A missing file or failed listing leaves no previous file ready to import.
+
+**Save folder** replaces the one preference shared across workbooks for your Windows account. It writes the bucket, region, exact folder prefix and date-column name in plain text to `%LOCALAPPDATA%\Sales.S3Excel\daily-source-v1.txt`. It excludes credentials, sales dates, file selections and workbook details. Opening the dialog makes no S3 request. Use **Forget folder** to delete this preference, including before uninstalling if desired. This leaves the current selection in the open dialog unchanged. **Forget credentials** clears session credentials separately.
+
+Folder reuse requires listing permission. For read-only access to a known object without listing permission, continue using the direct path field. Individual files and direct paths cannot be saved as folder preferences.
+
 ### Verify two fresh days with the synthetic demo
 
 Start with an empty tab named **19** and no **17** tab. Keep any previously populated **20** tab as a control. Run the steps above for each day. Use a separate summary cell to check the sum, for example `=ROUND(SUM('19'!J:J),2)`.
@@ -109,7 +119,7 @@ Start with an empty tab named **19** and no **17** tab. Keep any previously popu
 
 Save, reopen and repeat the 19th. Expect the same totals and an unchanged tab 20. Use **Daily Import** again for corrections. **Refresh from S3** applies to S3Sales only.
 
-The first automatic import establishes the reporting month. The add-in checks dates recorded on automatically managed tabs on later runs. Confirm the month yourself on the first run, especially in a workbook containing older reports. Existing unmanaged content, active filters, changed imported values and conflicting months stop the write. Clear active filter criteria before retrying. If a tab has prepared headers, use one of the template commands. Daily settings are per run. No scheduled jobs or background uploads are created.
+The first automatic import establishes the reporting month. The add-in checks dates recorded on automatically managed tabs on later runs. Confirm the month yourself on the first run, especially in a workbook containing older reports. Existing unmanaged content, active filters, changed imported values and conflicting months stop the write. Clear active filter criteria before retrying. If a tab has prepared headers, use one of the template commands. No scheduled jobs or background uploads are created.
 
 ## 7. Route a daily CSV to a prepared template
 

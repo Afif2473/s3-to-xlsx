@@ -97,7 +97,11 @@ namespace Sales {
         TreeNode dailyNode;
         string dailyError;
         internal DailyRoute Route {get;private set;}
-        internal SourcePicker(ImportMode mode=ImportMode.Table) {
+        string preferenceFile;
+        DailySource saved;
+        readonly Button saveFolder=new Button(),useFolder=new Button(),forgetFolder=new Button();
+        readonly TextBox savedLabel=new TextBox{ReadOnly=true,TabStop=false};
+        internal SourcePicker(ImportMode mode=ImportMode.Table,string sourceFile=null) {
             automatic=mode==ImportMode.Daily;
             daily=mode==ImportMode.DatedTemplate;
             template=mode==ImportMode.Selection || daily || automatic;
@@ -145,6 +149,26 @@ namespace Sales {
             grid.AlternatingRowsDefaultCellStyle.BackColor=Color.AliceBlue;
             grid.ClipboardCopyMode=DataGridViewClipboardCopyMode.Disable;
             Controls.Add(grid);
+            if(automatic) {
+                Command(saveFolder,"Save folder",395,132,135,SaveFolder);
+                Command(useFolder,"Use saved folder",540,132,165,UseFolder);
+                Command(forgetFolder,"Forget folder",715,132,135,ForgetFolder);
+                savedLabel.SetBounds(395,171,596,26);
+                savedLabel.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+                Controls.Add(savedLabel);
+                summary.Top=204;
+                grid.SetBounds(395,230,596,243);
+                try {
+                    preferenceFile=sourceFile ?? DailySource.DefaultFile;
+                    saved=DailySource.Load(preferenceFile);
+                    ShowPreference();
+                } catch(Exception e) {
+                    if(!PreferenceError(e)) throw;
+                    savedLabel.Text="Cannot read saved folder. Forget it or save another folder.";
+                    useFolder.Enabled=false;
+                    forgetFolder.Enabled=preferenceFile!=null;
+                }
+            }
             direct=LabelAt(DirectHint,18,488,973);
             direct.AutoEllipsis=true;
             path.Name="DirectPath";
@@ -198,6 +222,61 @@ namespace Sales {
             };
             if(daily) DailyFields();
             else Changed();
+        }
+        static bool PreferenceError(Exception e) {
+            return e is IOException || e is InvalidDataException || e is UnauthorizedAccessException ||
+                e is System.Security.SecurityException;
+        }
+        void ShowPreference() {
+            useFolder.Enabled=forgetFolder.Enabled=saved!=null;
+            savedLabel.Text=saved==null?"No saved folder. Select a folder to remember it on this PC.":"Saved: "+saved.Display;
+        }
+        internal void SaveFolder() {
+            if(dailyNode==null || dailyNode.Tag!=null ||
+               !dailyNode.Name.StartsWith(prefix.Text,StringComparison.Ordinal))
+                throw new InvalidDataException("Select a folder within the listing, not a single CSV.");
+            var source=new DailySource(bucket.Text.Trim(),RegionCode,dailyNode.Name,dateHeader.Text.Trim());
+            try {source.Save(preferenceFile);}
+            catch(Exception e) {
+                if(!PreferenceError(e)) throw;
+                throw new InvalidDataException("Cannot save the daily folder. Check access to local application data.");
+            }
+            saved=source;
+            ShowPreference();
+            status.Text="Folder saved for this Windows user. Credentials and sales date are excluded.";
+        }
+        internal void ForgetFolder() {
+            try {System.IO.File.Delete(preferenceFile);}
+            catch(Exception e) {
+                if(!PreferenceError(e)) throw;
+                throw new InvalidDataException("Cannot remove the saved daily folder. Check local file permissions.");
+            }
+            saved=null;
+            ShowPreference();
+            status.Text="Saved folder removed. The current selection is unchanged.";
+        }
+        void UseFolder() {
+            var login=Credentials;
+            LoadSaved(source=>Work.Run("Listing saved daily folder",0,
+                p=>Reader.Files(login,source.Region,source.Bucket,source.Prefix)));
+        }
+        internal void LoadSaved(Func<DailySource,string[]> list) {
+            ClearFiles();
+            var source=saved;
+            if(source==null) throw new InvalidDataException("Save a daily folder first.");
+            bucket.Text=source.Bucket;
+            region.Text=source.Region;
+            prefix.Text=source.Prefix;
+            dateHeader.Text=source.Column;
+            var keys=list(source);
+            if(keys.Any(key=>!key.StartsWith(source.Prefix,StringComparison.Ordinal)))
+                throw new InvalidDataException("Listing returned files outside the saved folder.");
+            ShowFiles(keys);
+            if(keys.Length==0) return;
+            TreeNode node=Tree.Nodes.Find(source.Prefix,true).Single(n=>n.Name==source.Prefix);
+            Tree.SelectedNode=node;
+            node.EnsureVisible();
+            if(dailyNode!=node) SelectDaily(node);
         }
         internal void SelectDaily(TreeNode node) {
             dailyNode=node;
@@ -288,6 +367,8 @@ namespace Sales {
             summary.Text="Preview shows up to 100 rows from the combined table.";
             if(automatic) {
                 direct.Text="Selected CSV or direct S3 path (enter its region to skip discovery)";
+                saveFolder.Enabled=preferenceFile!=null && dailyNode!=null && dailyNode.Tag==null &&
+                    dailyNode.Name.StartsWith(prefix.Text,StringComparison.Ordinal) && RegionCode!="";
                 preview.Enabled=Route!=null && RegionCode!="";
                 status.Text=dailyError ?? (Route==null?"Click a folder or CSV, or paste one S3 path. Yesterday is based on this PC.":
                     "Sales date "+Route.Date+"   |   Worksheet "+Route.Tab+" in the active workbook. Preview to check all rows.");

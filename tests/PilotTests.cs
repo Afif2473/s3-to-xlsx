@@ -15,7 +15,48 @@ class PilotTests {
         try {Run(args);return 0;}
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
+    static void Preferences() {
+        string file=Path.Combine(Path.GetTempPath(),"DailySource-"+Guid.NewGuid()+".txt");
+        try {
+            using(var picker=new SourcePicker(ImportMode.Daily,file)) {
+                picker.ShowBuckets(new[]{new[]{"sales-test","us-east-1"}});
+                picker.ShowFiles(new[]{"daily/2026-12-19.csv"});
+                picker.SalesDay.Value=new DateTime(2026,12,19);
+                picker.SelectDaily(picker.Tree.Nodes[0].Nodes[0]);
+                Reject(()=>picker.SaveFolder(),"Select a folder");
+                picker.SelectDaily(picker.Tree.Nodes[0]);
+                Check(!File.Exists(file),"folder selection alone saves nothing");
+                picker.SaveFolder();
+                picker.Controls.OfType<System.Windows.Forms.TextBox>().Single(t=>t.Text=="SaleDate").Text="BusinessDate";
+                picker.SaveFolder();
+                Check(File.ReadAllLines(file).SequenceEqual(new[]{"sales-test","us-east-1","daily/","BusinessDate"}),
+                    "only bucket, region, folder and date header persisted");
+            }
+            using(var picker=new SourcePicker(ImportMode.Daily,file)) {
+                Check(picker.Route==null && picker.Sources.Length==0 && picker.Credentials.Id=="" &&
+                    picker.Credentials.Secret=="" && picker.Credentials.Token=="","no automatic requests or credentials restored");
+                picker.SalesDay.Value=new DateTime(2026,12,17);
+                picker.LoadSaved(s=>new[]{s.Prefix+"dec/2026-12-17.csv"});
+                Check(picker.Route.DateColumn=="BusinessDate" && picker.RegionCode=="us-east-1" &&
+                    picker.Sources.Single()=="s3://sales-test/daily/dec/2026-12-17.csv","new day from saved folder");
+                picker.Display(Csv("BusinessDate,Total\n2026-12-17,55"));
+                Reject(()=>picker.LoadSaved(s=>new[]{"other/2026-12-17.csv"}),"outside");
+                Check(picker.Ready==null && picker.Route==null && picker.Sources.Length==0,"failed listing clears preview");
+                picker.LoadSaved(s=>new string[0]);
+                Check(picker.Route==null,"empty saved folder blocks preview");
+                picker.ForgetFolder();
+                Check(!File.Exists(file),"forget daily source");
+            }
+            File.WriteAllText(file,"broken");
+            using(var picker=new SourcePicker(ImportMode.Daily,file)) {
+                picker.Controls["DirectPath"].Text="s3://sales-test/one.csv";
+                Check(picker.Route.Path=="s3://sales-test/one.csv","corrupt preference keeps direct input available");
+                picker.ForgetFolder();
+            }
+        } finally {if(File.Exists(file)) File.Delete(file);}
+    }
     static void Routing() {
+        Preferences();
         string path=DailyRoute.DemoPath.Replace("YOUR-BUCKET","sales-test");
         Func<DateTime,DailyRoute> yesterday=run=>new DailyRoute(DailyRoute.Yesterday(run),path,
             "{MMMM} {yyyy}.xlsm","{dd}","A4:K3004","SaleDate");
@@ -28,7 +69,7 @@ class PilotTests {
         dec.Validate(Csv("SaleDate,Total\n2026-12-31,10"));
         Reject(()=>dec.Validate(Csv("SaleDate,Total\n2026-12-31,10\n2027-01-01,20")),"record 3");
         Reject(()=>dec.Validate(Csv("Date,Total\n2026-12-31,10")),"Missing date header");
-        using(var picker=new SourcePicker(ImportMode.Daily)) {
+        using(var picker=new SourcePicker(ImportMode.Daily,Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString()))) {
             picker.ShowBuckets(new[]{new[]{"sales-test","us-east-1"}});
             picker.ShowFiles(new[]{"day/dec/sales_2026-12-19_2026-12-19.csv","day/dec/2026-12-17.csv",
                 "other/2026-12-19.csv","day/2026-12-17_2026-12-19.csv"});
@@ -112,6 +153,17 @@ class PilotTests {
         if(args.Contains("--quarter")) {
             string[] files=Reader.FixtureFiles(port,"sales-test","1/");
             Check(files.Length==92,"all 92 daily files discovered");
+            string preference=Path.Combine(Path.GetTempPath(),"QuarterSource-"+Guid.NewGuid()+".txt");
+            try {
+                new DailySource("sales-test","us-east-1","1/","SaleDate").Save(preference);
+                using(var picker=new SourcePicker(ImportMode.Daily,preference)) {
+                    picker.SalesDay.Value=new DateTime(2026,12,17);
+                    picker.LoadSaved(s=>Reader.FixtureFiles(port,s.Bucket,s.Prefix));
+                    var selected=Reader.FixtureMany(port,picker.Sources,null,null);
+                    picker.Route.Validate(selected);
+                    Check(selected.Count==2668,"saved daily folder lists and reads December 17");
+                }
+            } finally {if(File.Exists(preference)) File.Delete(preference);}
             var paths=files.Select(f=>"s3://sales-test/"+f).ToArray();
             Reject(()=>Reader.FixtureMany(port,new[]{paths[0],paths[0]},null,null),"distinct");
             Reject(()=>Reader.FixtureMany(port,new[]{paths[0],"s3://other-test"},null,null),"File 2 of 2");

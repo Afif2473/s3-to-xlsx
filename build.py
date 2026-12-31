@@ -29,7 +29,7 @@ def compile_cs(name,src,*refs):
 compile_cs('Sales.Core.dll','src/Core.cs src/Batch.cs','bin/AWSSDK.Core.dll','bin/AWSSDK.S3.dll','Microsoft.VisualBasic.dll')
 office=next((win/'assembly/GAC_MSIL/office').rglob('Office.dll'))
 ext=next((win/'assembly/GAC/Extensibility').rglob('Extensibility.dll'))
-compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs',office,ext,'bin/Sales.Core.dll')
+compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs src/DailySource.cs',office,ext,'bin/Sales.Core.dll')
 compile_cs('PilotTests.exe','tests/PilotTests.cs','bin/Sales.Core.dll','bin/Sales.Excel.dll')
 Path('bin/host').mkdir(exist_ok=True)
 compile_cs('host/ExternalHost.exe','tests/ExternalHost.cs')
