@@ -32,20 +32,27 @@ namespace Sales {
             return Batch(paths,"us-east-1",null,types,headers,null,port);
         }
 
-        static Data Batch(string[] paths,string region,Login login,bool[] types,string[] headers,Action<int> progress,int? port) {
+        public static Data FetchText(string path,string region,Login login,Action<int> progress) {
+            return Batch(new[]{path},region,login,null,null,progress,null,true);
+        }
+        public static Data FixtureText(int port,string path) {
+            return Batch(new[]{path},"us-east-1",null,null,null,null,port,true);
+        }
+
+        static Data Batch(string[] paths,string region,Login login,bool[] types,string[] headers,Action<int> progress,int? port,bool textOnly=false) {
             if(paths.Length<1 || paths.Length>MaxFiles || paths.Distinct(StringComparer.Ordinal).Count()!=paths.Length)
                 throw new InvalidDataException("Choose 1 to 1,000 distinct CSV files.");
             return Isolated(worker=>{
                 worker.Open(region,login,port);
                 try {
-                    return Combine(paths,(path,remaining)=>worker.ReadFile(path,remaining),types,headers,progress);
+                    return Combine(paths,(path,remaining)=>worker.ReadFile(path,remaining),types,headers,progress,textOnly);
                 } finally { worker.Close(); }
             });
         }
 
         // Keep parsed columns in the host domain. Each isolated SDK call returns
         // just the current file's bytes. No Excel writes occur until all validate.
-        static Data Combine(string[] paths,Func<string,int,byte[]> read,bool[] types,string[] headers,Action<int> progress) {
+        static Data Combine(string[] paths,Func<string,int,byte[]> read,bool[] types,string[] headers,Action<int> progress,bool textOnly) {
             int remaining=64*1024*1024, count=0;
             var parts=new List<Data>();
             var names=new List<string>();
@@ -57,7 +64,7 @@ namespace Sales {
                     remaining-=bytes.Length;
                     Data part;
                     using(var input=new MemoryStream(bytes))
-                        part=Parse(input,types,headers);
+                        part=Parse(input,types,headers,textOnly);
                     count+=part.Count;
                     for(int j=0;j<part.Headers.Length;j++) {
                         string name=part.Headers[j];

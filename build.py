@@ -26,10 +26,10 @@ def compile_cs(name,src,*refs):
     kind='library' if name.endswith('.dll') else 'exe'
     run(win/'Microsoft.NET/Framework64/v4.0.30319/csc.exe','/nologo','/platform:x64','/optimize+',
         '/target:'+kind,'/out:'+str(Path('bin')/name),*('/r:'+str(Path(r)) for r in refs),*(Path(f) for f in src.split()))
-compile_cs('Sales.Core.dll','src/Core.cs src/Batch.cs','bin/AWSSDK.Core.dll','bin/AWSSDK.S3.dll','Microsoft.VisualBasic.dll')
+compile_cs('Sales.Core.dll','src/Core.cs src/Batch.cs src/ColumnMap.cs','bin/AWSSDK.Core.dll','bin/AWSSDK.S3.dll','Microsoft.VisualBasic.dll')
 office=next((win/'assembly/GAC_MSIL/office').rglob('Office.dll'))
 ext=next((win/'assembly/GAC/Extensibility').rglob('Extensibility.dll'))
-compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs src/DailySource.cs',office,ext,'bin/Sales.Core.dll')
+compile_cs('Sales.Excel.dll','src/Excel.cs src/Picker.cs src/Template.cs src/DailyRoute.cs src/DailySheet.cs src/DailySource.cs src/ColumnEditor.cs',office,ext,'bin/Sales.Core.dll')
 compile_cs('PilotTests.exe','tests/PilotTests.cs','bin/Sales.Core.dll','bin/Sales.Excel.dll')
 Path('bin/host').mkdir(exist_ok=True)
 compile_cs('host/ExternalHost.exe','tests/ExternalHost.cs')

@@ -1,4 +1,4 @@
-# S3 to Excel | v0.5.2 development for Windows
+# S3 to Excel | v0.6 development for Windows
 
 **Start here if you want to see the S3 tab in Excel.** You need 64-bit Excel for Windows. You can install the tab without an AWS account. Importing from the tab requires a private S3 test file and authorized test credentials.
 
@@ -104,9 +104,22 @@ Open a blank workbook or a disposable copy of the monthly report. Any filename w
 2. Next time, open **Daily Import**, check the saved location, enter your credentials and select the sales date. Click **Use saved folder**. You can skip **Connect** and **Browse folders**. The add-in lists the saved prefix again and looks for the selected date. If there are multiple matches, click one file in the tree.
 3. Verify the resolved path, click **Preview**, then **Review destination**. A missing file or failed listing leaves no previous file ready to import.
 
-**Save folder** replaces the one preference shared across workbooks for your Windows account. It writes the bucket, region, exact folder prefix and date-column name in plain text to `%LOCALAPPDATA%\Sales.S3Excel\daily-source-v1.txt`. It excludes credentials, sales dates, file selections and workbook details. Opening the dialog makes no S3 request. Use **Forget folder** to delete this preference, including before uninstalling if desired. This leaves the current selection in the open dialog unchanged. **Forget credentials** clears session credentials separately.
+**Save folder** replaces the one preference shared across workbooks for your Windows account. It writes the bucket, region, exact folder prefix, date-column name and any saved column rules in plain text to `%LOCALAPPDATA%\Sales.S3Excel\daily-source-v1.txt`. It excludes credentials, CSV data rows, sales dates, file selections and workbook details. Opening the dialog makes no S3 request. **Forget folder** removes the preference and any mapping, leaving the current selection available for a fresh preview. **Forget credentials** clears session credentials separately.
 
 Folder reuse requires listing permission. For read-only access to a known object without listing permission, continue using the direct path field. Individual files and direct paths cannot be saved as folder preferences.
+
+### Optional column order, names and types
+
+Use **Columns** in the main **Daily Import** dialog after choosing a date and resolving a file. This reads the CSV as text, validates the original date column and shows one sample row. You can use it before Preview, including when automatic numeric conversion would fail.
+
+1. Edit **Excel header** to rename a field. Select a row and use **Move up** or **Move down** to change its Excel position. Every CSV header is required exactly once.
+2. Choose **Auto** for normal inference, **Text** to preserve identifiers or mixed values, or **Number** to require valid decimals. Number rejects padded identifiers and values with more than 15 digits. Empty fields stay blank.
+3. Choose **Preview once** to try the layout for the current import, or **Save and preview** to remember it for the selected saved folder. Saving requires the exact saved folder to be selected. The editor checks the entire file before saving rules. The rules persist even if you cancel the later Excel confirmation.
+4. Inspect the resulting preview and click **Review destination** directly. Clicking **Preview** again reloads the file using saved rules or defaults. For subsequent days, use **Use saved folder** and **Preview**. The source headers can arrive in any order. Missing, added or differently capitalized headers stop the mapped preview. Open **Columns** to review the changed schema.
+
+The saved mapping applies to tree selections under the saved prefix in the same bucket and region. Pasting an exact path supports **Preview once**. Choose **Columns > Clear saved mapping** on the saved folder to restore defaults without forgetting the folder. Saving a different folder or date column replaces the previous settings. Existing managed worksheets keep their original layout and type checks. Use a fresh tab to test a changed layout.
+
+**Demo check.** In a disposable workbook, select 16 December 2026 and use the saved demo folder. Move `StationID` to the top, rename it `Station`, set `Pump` to Text and choose **Save and preview**. After importing, expect A1 to read `Station`, A2 to show `00008`, and `=ISTEXT(F2)` to return TRUE. Verify 2,666 rows and RM 248,744.81 in column J. Restart Excel and import 15 December with the saved folder using normal Preview. Expect the same layout, `00009` in A2, 2,667 rows and RM 243,823.34.
 
 ### Verify two fresh days with the synthetic demo
 

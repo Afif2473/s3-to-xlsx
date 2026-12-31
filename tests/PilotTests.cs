@@ -15,6 +15,32 @@ class PilotTests {
         try {Run(args);return 0;}
         catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }
+    static Data Raw(string csv) {
+        return Reader.ParseText(new MemoryStream(Encoding.UTF8.GetBytes(csv)));
+    }
+    static void Mapping() {
+        var raw=Raw("ID,Amount,SaleDate\n123,10.50,2026-12-17\nA01,1,2026-12-17");
+        ColumnMap map;
+        using(var editor=new ColumnEditor(raw,null,true)) {
+            editor.Grid.Rows[0].Cells[3].Value="Text";
+            editor.Grid.Rows[1].Cells[2].Value="Revenue";
+            editor.Grid.Rows[1].Cells[3].Value="Number";
+            editor.Grid.CurrentCell=editor.Grid.Rows[1].Cells[2];
+            editor.MoveRow(-1);
+            map=editor.ReadMap();
+        }
+        Data first=map.Apply(raw);
+        Check(first.Headers.SequenceEqual(new[]{"Revenue","ID","SaleDate"}) &&
+            (double)first.Values[0,0]==10.5 && (string)first.Values[0,1]=="123" &&
+            (string)first.Values[1,1]=="A01","editor reorders and renames before type conversion");
+        Data other=map.Apply(Raw("SaleDate,ID,Amount\n2026-12-17,00123,15"));
+        Check((double)other.Values[0,0]==15 && (string)other.Values[0,1]=="00123","mapping follows headers after reorder");
+        Reject(()=>map.Apply(Raw("SaleDate,ID\n2026-12-17,7")),"Missing required CSV column Amount");
+        Reject(()=>map.Apply(Raw("SaleDate,ID,Amount,Extra\n2026-12-17,7,1,2")),"Unexpected CSV columns");
+        Reject(()=>map.Apply(Raw("SaleDate,ID,Amount\n2026-12-17,7,1\n2026-12-17,8,bad")),"Record 3, column Amount");
+        Reject(()=>map.Apply(Raw("SaleDate,ID,Amount\n2026-12-17,7,00123")),"Use Text");
+        Reject(()=>new ColumnMap(map.Source,new[]{"X","x","Date"},map.Types),"distinct");
+    }
     static void Preferences() {
         string file=Path.Combine(Path.GetTempPath(),"DailySource-"+Guid.NewGuid()+".txt");
         try {
@@ -31,6 +57,8 @@ class PilotTests {
                 picker.SaveFolder();
                 Check(File.ReadAllLines(file).SequenceEqual(new[]{"sales-test","us-east-1","daily/","BusinessDate"}),
                     "only bucket, region, folder and date header persisted");
+                picker.SaveMap(new ColumnMap(new[]{"Total","BusinessDate"},new[]{"Revenue","Day"},new[]{"Number","Auto"}));
+                picker.SaveFolder();
             }
             using(var picker=new SourcePicker(ImportMode.Daily,file)) {
                 Check(picker.Route==null && picker.Sources.Length==0 && picker.Credentials.Id=="" &&
@@ -39,9 +67,20 @@ class PilotTests {
                 picker.LoadSaved(s=>new[]{s.Prefix+"dec/2026-12-17.csv"});
                 Check(picker.Route.DateColumn=="BusinessDate" && picker.RegionCode=="us-east-1" &&
                     picker.Sources.Single()=="s3://sales-test/daily/dec/2026-12-17.csv","new day from saved folder");
-                picker.Display(Csv("BusinessDate,Total\n2026-12-17,55"));
+                var raw=Raw("BusinessDate,Total\n2026-12-17,55");
+                picker.Route.Validate(raw);
+                picker.Display(picker.ActiveMap.Apply(raw));
+                Check(picker.Ready.Headers[0]=="Revenue" && (double)picker.Ready.Values[0,0]==55,"saved mapping reused after reopen");
+                picker.Controls["DirectPath"].Text="s3://sales-test/other/one.csv";
+                Check(picker.ActiveMap==null && picker.Ready==null,"mapping isolated from manual direct paths");
+                picker.LoadSaved(s=>new[]{s.Prefix+"dec/2026-12-17.csv"});
+                picker.Display(picker.ActiveMap.Apply(raw));
                 Reject(()=>picker.LoadSaved(s=>new[]{"other/2026-12-17.csv"}),"outside");
                 Check(picker.Ready==null && picker.Route==null && picker.Sources.Length==0,"failed listing clears preview");
+                picker.LoadSaved(s=>new[]{s.Prefix+"dec/2026-12-17.csv"});
+                picker.SaveMap(null);
+                Check(picker.ActiveMap==null && DailySource.Load(file).Prefix=="daily/" &&
+                    File.ReadAllLines(file).Length==4,"clear mapping keeps folder preferences");
                 picker.LoadSaved(s=>new string[0]);
                 Check(picker.Route==null,"empty saved folder blocks preview");
                 picker.ForgetFolder();
@@ -56,6 +95,7 @@ class PilotTests {
         } finally {if(File.Exists(file)) File.Delete(file);}
     }
     static void Routing() {
+        Mapping();
         Preferences();
         string path=DailyRoute.DemoPath.Replace("YOUR-BUCKET","sales-test");
         Func<DateTime,DailyRoute> yesterday=run=>new DailyRoute(DailyRoute.Yesterday(run),path,
@@ -162,6 +202,13 @@ class PilotTests {
                     var selected=Reader.FixtureMany(port,picker.Sources,null,null);
                     picker.Route.Validate(selected);
                     Check(selected.Count==2668,"saved daily folder lists and reads December 17");
+                    var raw=Reader.FixtureText(port,picker.Route.Path);
+                    picker.Route.Validate(raw);
+                    var names=raw.Headers.Reverse().ToArray();
+                    var mapped=new ColumnMap(names,names,names.Select(n=>n=="Pump"?"Text":"Auto").ToArray()).Apply(raw);
+                    Check(mapped.Values[0,Array.IndexOf(names,"Pump")] is string &&
+                        Enumerable.Range(0,mapped.Count).Sum(i=>(decimal)(double)mapped.Values[i,Array.IndexOf(names,"RevenueMYR")])==249120.96m,
+                        "December 17 mapped revenue and Pump as text");
                 }
             } finally {if(File.Exists(preference)) File.Delete(preference);}
             var paths=files.Select(f=>"s3://sales-test/"+f).ToArray();
@@ -261,6 +308,14 @@ class PilotTests {
     static void Automatic(object workbook) {
         dynamic book=workbook;
         Func<int,DailyRoute> route=d=>new DailyRoute(new DateTime(2026,12,d),"s3://sales-test/day.csv","SaleDate");
+        var mapped=new ColumnMap(new[]{"ID","Total","SaleDate"},new[]{"Code","Revenue","Day"},new[]{"Text","Number","Auto"});
+        var csv=Raw("Total,SaleDate,ID\n10,2026-12-16,123\n20,2026-12-16,=1+1");
+        route(16).Validate(csv);
+        Template.Daily(workbook,route(16),mapped.Apply(csv),m=>true);
+        dynamic sixteen=book.Worksheets["16"];
+        Check(sixteen.Range["A1"].Value2=="Code" && sixteen.Range["A2"].Value2=="123" &&
+            sixteen.Range["A3"].HasFormula==false && sixteen.Range["B3"].Value2==20,
+            "Excel writes mapped text, literal formula and number");
         var rows=Csv("SaleDate,ID,Total,Note\n2026-12-19,001,42,=1+1\n2026-12-19,002,8,ok");
         dynamic blank=book.Worksheets.Add();
         blank.Name="19";

@@ -173,7 +173,7 @@ namespace Sales {
             }
         }
 
-        static bool Number(string s,out double value) {
+        internal static bool Number(string s,out double value) {
             value=0;
             var raw=s.TrimStart('+','-');
             return raw.Count(Char.IsDigit)<=15 && !(raw.Length>1 && raw[0]=='0' && Char.IsDigit(raw[1])) &&
@@ -182,6 +182,14 @@ namespace Sales {
         }
 
         public static Data Parse(Stream source,bool[] types,string[] expected) {
+            return Parse(source,types,expected,false);
+        }
+
+        public static Data ParseText(Stream source) {
+            return Parse(source,null,null,true);
+        }
+
+        static Data Parse(Stream source,bool[] types,string[] expected,bool textOnly) {
             using(var csv=new TextFieldParser(source,new UTF8Encoding(false,true),true,true)) {
                 csv.SetDelimiters(",");
                 csv.TrimWhiteSpace=false;
@@ -211,7 +219,7 @@ namespace Sales {
                 var numeric=types??new bool[names.Length];
                 for(int j=0;j<names.Length;j++) {
                     double d;
-                    if(types==null) {
+                    if(types==null && !textOnly) {
                         var first=rows.Select(r=>r[j]).FirstOrDefault(v=>v.Length>0);
                         numeric[j]=first!=null && Number(first,out d);
                     }

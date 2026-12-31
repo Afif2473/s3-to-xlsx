@@ -100,6 +100,7 @@ namespace Sales {
         string preferenceFile;
         DailySource saved;
         readonly Button saveFolder=new Button(),useFolder=new Button(),forgetFolder=new Button();
+        readonly Button columns=new Button();
         readonly TextBox savedLabel=new TextBox{ReadOnly=true,TabStop=false};
         internal SourcePicker(ImportMode mode=ImportMode.Table,string sourceFile=null) {
             automatic=mode==ImportMode.Daily;
@@ -153,6 +154,7 @@ namespace Sales {
                 Command(saveFolder,"Save folder",395,132,135,SaveFolder);
                 Command(useFolder,"Use saved folder",540,132,165,UseFolder);
                 Command(forgetFolder,"Forget folder",715,132,135,ForgetFolder);
+                Command(columns,"Columns",860,132,131,EditColumns);
                 savedLabel.SetBounds(395,171,596,26);
                 savedLabel.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
                 Controls.Add(savedLabel);
@@ -235,7 +237,23 @@ namespace Sales {
             if(dailyNode==null || dailyNode.Tag!=null ||
                !dailyNode.Name.StartsWith(prefix.Text,StringComparison.Ordinal))
                 throw new InvalidDataException("Select a folder within the listing, not a single CSV.");
-            var source=new DailySource(bucket.Text.Trim(),RegionCode,dailyNode.Name,dateHeader.Text.Trim());
+            var source=new DailySource(bucket.Text.Trim(),RegionCode,dailyNode.Name,dateHeader.Text.Trim(),
+                SameFolder ? saved.Map : null);
+            SavePreference(source);
+            Changed();
+            status.Text="Folder saved for this Windows user. Credentials and sales date are excluded.";
+        }
+        bool SameFolder {
+            get {return saved!=null && dailyNode!=null && dailyNode.Tag==null &&
+                saved.Bucket==bucket.Text.Trim() && saved.Region==RegionCode &&
+                saved.Prefix==dailyNode.Name && saved.Column==dateHeader.Text.Trim();}
+        }
+        internal ColumnMap ActiveMap {
+            get {return saved!=null && Route!=null && dailyNode!=null && saved.Region==RegionCode &&
+                Route.Path.StartsWith("s3://"+saved.Bucket+"/"+saved.Prefix,StringComparison.Ordinal)
+                ? saved.Map : null;}
+        }
+        void SavePreference(DailySource source) {
             try {source.Save(preferenceFile);}
             catch(Exception e) {
                 if(!PreferenceError(e)) throw;
@@ -243,7 +261,6 @@ namespace Sales {
             }
             saved=source;
             ShowPreference();
-            status.Text="Folder saved for this Windows user. Credentials and sales date are excluded.";
         }
         internal void ForgetFolder() {
             try {System.IO.File.Delete(preferenceFile);}
@@ -253,6 +270,7 @@ namespace Sales {
             }
             saved=null;
             ShowPreference();
+            Changed();
             status.Text="Saved folder removed. The current selection is unchanged.";
         }
         void UseFolder() {
@@ -370,6 +388,8 @@ namespace Sales {
                 saveFolder.Enabled=preferenceFile!=null && dailyNode!=null && dailyNode.Tag==null &&
                     dailyNode.Name.StartsWith(prefix.Text,StringComparison.Ordinal) && RegionCode!="";
                 preview.Enabled=Route!=null && RegionCode!="";
+                columns.Enabled=preview.Enabled;
+                if(ActiveMap!=null) summary.Text="Saved column order and types will be applied. Choose Columns to review.";
                 status.Text=dailyError ?? (Route==null?"Click a folder or CSV, or paste one S3 path. Yesterday is based on this PC.":
                     "Sales date "+Route.Date+"   |   Worksheet "+Route.Tab+" in the active workbook. Preview to check all rows.");
                 return;
@@ -441,6 +461,35 @@ namespace Sales {
             }
             if(keys.Length!=1) status.Text=keys.Length==0?"No CSV files found. Check the prefix.":keys.Length+" files found. Check boxes for fixed files, or click a folder name and choose Track selected folder.";
         }
+        void EditColumns() {
+            var route=Route;
+            var login=Credentials;
+            string code=RegionCode;
+            Changed(true);
+            var raw=Work.Run("Reading daily CSV as text",1,p=>{
+                var data=Reader.FetchText(route.Path,code,login,p);
+                route.Validate(data);
+                return data;
+            });
+            using(var editor=new ColumnEditor(raw,ActiveMap,SameFolder)) {
+                var action=editor.ShowDialog(this);
+                if(action==DialogResult.Retry) {
+                    SaveMap(null);
+                    Changed();
+                    status.Text="Saved mapping cleared. Preview to use the original CSV headers and automatic types.";
+                    return;
+                }
+                if(action!=DialogResult.OK) return;
+                if(editor.Save) SaveMap(editor.Result);
+                Display(editor.Preview);
+                status.Text=(editor.Save?"Column mapping saved. ":"One-time mapping. ")+route.Date+
+                    " verified. Review worksheet "+route.Tab+" before writing.";
+            }
+        }
+        internal void SaveMap(ColumnMap map) {
+            if(!SameFolder) throw new InvalidDataException("Select the saved folder before saving columns.");
+            SavePreference(new DailySource(saved.Bucket,saved.Region,saved.Prefix,saved.Column,map));
+        }
         void Preview() {
             var login=Credentials;
             var paths=Sources;
@@ -449,7 +498,13 @@ namespace Sales {
             string code=RegionCode;
             Changed(true);
             var route=Route;
+            var map=ActiveMap;
             var data=Work.Run("Checking selected files",paths.Length,p=>{
+                if(map!=null) {
+                    var raw=Reader.FetchText(route.Path,code,login,p);
+                    route.Validate(raw);
+                    return map.Apply(raw);
+                }
                 var result=Reader.FetchMany(paths,code,login,null,null,p);
                 if(route!=null) route.Validate(result);
                 return result;
@@ -470,6 +525,7 @@ namespace Sales {
             if(template) status.Text="Choose one daily CSV. Review the selected destination before writing.";
             if(daily) status.Text=Route.Date+" verified for all rows. Review "+Route.Workbook+" / "+Route.Tab+" / "+Route.Address;
             if(automatic) status.Text=Route.Date+" verified for all rows. Review worksheet "+Route.Tab+" before writing.";
+            if(ActiveMap!=null) status.Text="Saved columns applied. "+status.Text;
             Ready=data;import.Enabled=true;
         }
     }
