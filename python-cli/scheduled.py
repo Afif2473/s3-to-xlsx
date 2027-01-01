@@ -8,6 +8,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import cli
 import recovery
@@ -15,6 +16,14 @@ import recovery
 ROOT = Path(__file__).resolve().parent
 CATEGORIES = {2: "CONFIG", 3: "SOURCE", 4: "INVALID_DATA", 5: "CONFLICT",
               6: "PUBLICATION", 7: "RUNNER"}
+
+
+def log_timezone(config):
+    try:
+        return ZoneInfo(json.loads(config.read_text(encoding="utf-8-sig"))["timezone"])
+    except (OSError, KeyError, TypeError, ValueError):
+        # Keep configuration failures loggable without changing source selection.
+        return timezone.utc
 
 
 def attempt(job, config, now, *, check=False, demo=False, period=None, number=None):
@@ -31,7 +40,9 @@ def attempt(job, config, now, *, check=False, demo=False, period=None, number=No
         else:
             args.extend(["--csv", str(ROOT / "samples" / "day.csv")])
     log = config.parent / f"{job}.jsonl"
-    data = {"job": job, "started": now.isoformat(timespec="seconds"), "demo": demo, "check": check}
+    zone = log_timezone(config)
+    data = {"job": job, "started": now.astimezone(zone).isoformat(timespec="seconds"),
+            "demo": demo, "check": check}
     options = {}
     if period:
         day, _, hour = period.partition("T")
@@ -52,7 +63,7 @@ def attempt(job, config, now, *, check=False, demo=False, period=None, number=No
             except Exception:
                 code = 7
             status = CATEGORIES.get(code, "RUNNER") if code else result
-            data.update(code=code, status=status, finished=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+            data.update(code=code, status=status, finished=datetime.now(zone).isoformat(timespec="seconds"))
             stream.write(json.dumps(data) + "\n")
     except OSError:
         return 7, "RUNNER"

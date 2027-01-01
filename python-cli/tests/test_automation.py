@@ -69,6 +69,32 @@ class AutomationTests(unittest.TestCase):
         text = (self.root / "hourly.jsonl").read_text()
         self.assertNotIn("private response", text)
         self.assertEqual(json.loads(text)["status"], "SOURCE")
+        self.assertEqual(json.loads(text)["started"], "2027-01-01T00:15:00+08:00")
+
+    def test_log_times_follow_each_job_configuration(self):
+        now = datetime.fromisoformat("2027-01-01T12:20:09+00:00")
+        for job, zone, expected in (
+            ("hourly", "Asia/Kuala_Lumpur", "2027-01-01T20:20:09+08:00"),
+            ("daily", "Asia/Kolkata", "2027-01-01T17:50:09+05:30"),
+        ):
+            config = self.root / (job + ".json")
+            settings = json.loads(config.read_text())
+            settings["timezone"] = zone
+            config.write_text(json.dumps(settings), encoding="utf-8-sig")
+            with patch("scheduled.cli.main", return_value=3):
+                scheduled.run(job, config, check=True, clock=lambda: now)
+            event = json.loads((self.root / (job + ".jsonl")).read_text())
+            self.assertEqual(event["started"], expected)
+            self.assertTrue(event["finished"].endswith(expected[-6:]))
+
+    def test_invalid_config_still_logs_error_in_utc(self):
+        config = self.root / "daily.json"
+        config.write_text("{")
+        self.assertEqual(scheduled.run("daily", config, check=True), 2)
+        event = json.loads((self.root / "daily.jsonl").read_text())
+        self.assertEqual(event["status"], "CONFIG")
+        for field in ("started", "finished"):
+            self.assertTrue(event[field].endswith("+00:00"))
 
     def test_windows_session_no_fallback(self):
         config = json.loads((self.root / "daily.json").read_text())

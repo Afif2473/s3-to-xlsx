@@ -222,8 +222,12 @@ Neither runs corrections automatically.
 
 ## Monitor and recover
 
-Inspect automation/daily.jsonl and automation/hourly.jsonl for UTC timestamps,
-status and exit code. Task Scheduler also shows Last Run Result. Exit 7 means
+Inspect automation/daily.jsonl and automation/hourly.jsonl for timestamps,
+status and exit code. New started and finished timestamps use the timezone in
+each job's JSON settings. For Asia/Kuala_Lumpur, 2027-01-01T12:20:09+00:00
+appears as 2027-01-01T20:20:09+08:00. Existing entries retain their offsets.
+If the configured timezone cannot be read, logging falls back to UTC.
+Task Scheduler also shows Last Run Result. Exit 7 means
 runner or logging failure. See the setup guide for codes 0 through 6.
 If no entry appears, check the task action, virtual environment and permissions.
 Use the corresponding CLI command with --check to diagnose failures.
