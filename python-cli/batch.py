@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 
+import hourly
 import s3_source
 from validation import parse_daily, read_daily, require
 
@@ -15,6 +16,11 @@ class DailyInput:
     rows: list
     amounts: list
     digest: str
+    hour: int | None = None
+
+    @property
+    def slot(self):
+        return self.day.day if self.hour is None else self.hour
 
 
 def dates(args, config, clock):
@@ -34,35 +40,46 @@ def tab_name(day, config):
 
 def read_batch(args, config, days, requests):
     batch = []
+    files = {}
     missing = []
     cells = 0
     session = s3_source.connection(config, args.prompt_aws) if requests else nullcontext()
     with session as client:
-        for day in days:
+        for day, hour in days:
+            label = str(day) if hour is None else f"{day} {hour:02}:00"
             try:
-                if requests:
-                    raw = s3_source.download(client, *requests[day])
+                if hour is not None:
+                    name = hourly.filename(day, hour)
+                    raw = hourly.read_source(client, requests, args.csv_dir, name)
+                    files[name] = raw
                     parsed = parse_daily(raw, day, config)
+                    hourly.validate(parsed[0], config["time_column"], hour)
+                elif requests:
+                    parsed = parse_daily(s3_source.download(client, *requests[day]), day, config)
                 else:
                     path = args.csv or args.csv_dir / f"dailysales_{day}_{day}.csv"
                     parsed = read_daily(path, day, config)
             except (FileNotFoundError, s3_source.MissingObject):
-                if not args.month:
+                if not args.month and not args.hourly:
                     raise
-                missing.append(str(day))
+                missing.append(label)
                 continue
             except s3_source.SourceError as exc:
-                raise s3_source.SourceError(f"{day} {exc}") from None
+                raise s3_source.SourceError(f"{label} {exc}") from None
             except (UnicodeError, csv.Error):
-                raise ValueError(f"{day} Invalid UTF-8 or CSV syntax") from None
+                raise ValueError(f"{label} Invalid UTF-8 or CSV syntax") from None
             except ValueError as exc:
-                raise ValueError(f"{day} {exc}") from None
-            item = DailyInput(day, tab_name(day, config), *parsed)
+                raise ValueError(f"{label} {exc}") from None
+            tab = str(hour) if hour is not None else tab_name(day, config)
+            item = DailyInput(day, tab, *parsed, hour=hour)
             cells += (len(item.rows)-1) * len(item.rows[0])
             require(cells <= 4000000, "Batch exceeds four million data cells")
             require(not batch or item.rows[0] == batch[0].rows[0],
-                    f"{day} Inconsistent monthly headers")
+                    f"{label} Inconsistent batch headers")
             batch.append(item)
+        if args.hourly:
+            hourly.read_fuel(client, requests, args.csv_dir, *days[-1], files, missing)
     if missing:
-        raise s3_source.SourceError("Missing daily CSVs: " + ", ".join(missing))
-    return batch
+        kind = "hourly" if args.hourly else "daily"
+        raise s3_source.SourceError(f"Missing {kind} CSVs: " + ", ".join(missing))
+    return batch, files

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from publish import publish, report_lock, snapshot
+import hourly
 import s3_source
 from batch import dates, read_batch, tab_name
 from workbook import Conflict, prepare, totals
@@ -43,8 +44,10 @@ def main(argv=None, clock=None):
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--csv", type=Path, help="Local CSV instead of S3. Requires --date")
     parser.add_argument("--date", help="YYYY-MM-DD, defaults to yesterday for S3")
+    parser.add_argument("--hourly", action="store_true", help="Sales and fuel snapshot")
+    parser.add_argument("--through-hour", type=int, help="Inclusive cutoff 0-23 with --hourly --date")
     parser.add_argument("--month", help="Complete past month YYYY-MM")
-    parser.add_argument("--csv-dir", type=Path, help="Folder of daily demo CSVs for --month")
+    parser.add_argument("--csv-dir", type=Path, help="Local folder for --month or --hourly")
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--prompt-aws", action="store_true",
                         help="Prompt for hidden IAM credentials for this S3 run")
@@ -52,19 +55,32 @@ def main(argv=None, clock=None):
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("config.json"))
     args = parser.parse_args(argv)
     local = args.csv or args.csv_dir
-    if ((args.date is not None and args.month is not None)
-            or (args.csv and args.date is None) or (args.csv_dir and args.month is None)
+    if ((args.hourly and (args.csv or args.month is not None or args.replace))
+            or (args.through_hour is not None and not args.hourly)
+            or (args.date is not None and args.month is not None)
+            or (args.csv and args.date is None) or (args.csv_dir and args.month is None and not args.hourly)
             or (args.prompt_aws and local)):
-        return error(2, "Use --csv with --date, --csv-dir with --month, or S3 alone")
+        return error(2, "Conflicting input or period options. See --help")
     try:
         config = json.loads(args.config.read_text(encoding="utf-8-sig"))
-        days = dates(args, config, clock)
-        target, alternate, tab = route(args.config, days[0], config)
-        requests = {} if local else {day: s3_source.request(config, day) for day in days}
+        if args.hourly:
+            day, cutoff = hourly.window(args, config, clock)
+            base, _, _ = route(args.config, day, config)
+            target = base.parent / "hourly" / f"{day}_{cutoff:02}" / f"Sales_{day}_{cutoff:02}.xlsx"
+            slots = [(day, hour) for hour in range(cutoff + 1)]
+            requests = {} if local else hourly.requests(config, day, cutoff)
+            period, scope = day, f"hours={cutoff+1} through={cutoff:02}"
+        else:
+            days = dates(args, config, clock)
+            target, alternate, tab = route(args.config, days[0], config)
+            slots = [(day, None) for day in days]
+            requests = {} if local else {day: s3_source.request(config, day) for day in days}
+            period = args.month or days[0]
+            scope = f"days={len(days)}" if args.month else f"sheet={tab}"
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
         return error(2, "Check configuration and date or completed month")
     try:
-        batch = read_batch(args, config, days, requests)
+        batch, files = read_batch(args, config, slots, requests)
     except s3_source.SourceError as exc:
         return error(3, str(exc))
     except OSError:
@@ -72,26 +88,27 @@ def main(argv=None, clock=None):
     except ValueError as exc:
         return error(4, str(exc))
 
-    period = args.month or days[0]
-    scope = f"days={len(days)}" if args.month else f"sheet={tab}"
     count = sum(len(item.rows)-1 for item in batch)
     details = f"{period}  {target}  {scope}  rows={count}"
     daily = [totals(item.rows, item.amounts) for item in batch]
     for i, column in zip(batch[0].amounts, zip(*daily)):
         details += f"  {batch[0].rows[0][i]}={sum(column):.2f}"
     try:
-        with report_lock(target, args.check), report_lock(alternate, args.check):
-            if alternate.exists():
-                raise Conflict("Another supported filename exists for this month")
-            before = snapshot(target)
-            prepared = prepare(before, batch, config, args.replace)
-            if prepared is None:
-                status = "UNCHANGED"
-            elif args.check:
-                status = "CHECKED"
-            else:
-                publish(target, before, prepared, batch)
-                status = "SAVED"
+        if args.hourly:
+            status = hourly.publish_snapshot(target, batch, files, config, args.check)
+        else:
+            with report_lock(target, args.check), report_lock(alternate, args.check):
+                if alternate.exists():
+                    raise Conflict("Another supported filename exists for this month")
+                before = snapshot(target)
+                prepared = prepare(before, batch, config, args.replace)
+                if prepared is None:
+                    status = "UNCHANGED"
+                elif args.check:
+                    status = "CHECKED"
+                else:
+                    publish(target, before, prepared, batch)
+                    status = "SAVED"
     except Conflict as exc:
         return error(5, f"CONFLICT  {period}  {target}  {scope}  {exc}")
     except Exception:

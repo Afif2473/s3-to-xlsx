@@ -65,12 +65,20 @@ def inspect(book, month, mapping, incoming):
         require(tuple(k for k, v in items[:5]) == fields)
         record = dict(items[:5])
         del items[:5]
+        day = date.fromisoformat(record["date"])
+        if mapping.startswith("hourly-"):
+            require(items and items[0][0] == "hour" and day in incoming)
+            slot = int(items.pop(0)[1])
+            require(0 <= slot <= 23)
+            record["hour"] = str(slot)
+            tabs = [s for s in book.sheetnames if s == str(slot)]
+        else:
+            slot = day.day
+            tabs = [s for s in book.sheetnames if s in (str(slot), f"{slot:02}")]
+        require(day.isoformat()[:7] == month and slot not in records)
         headers = []
         while items and items[0][0] == "header":
             headers.append(items.pop(0)[1])
-        day = date.fromisoformat(record["date"])
-        require(day.isoformat()[:7] == month and day.day not in records)
-        tabs = [s for s in book.sheetnames if s in (str(day.day), f"{day.day:02}")]
         require(len(tabs) == 1, "Missing or duplicate day tab")
         sheet = book[tabs[0]]
         require(sheet.sheet_state == "visible" and not sheet.merged_cells.ranges)
@@ -88,7 +96,7 @@ def inspect(book, month, mapping, incoming):
         require(record["mapping"] == mapping, "Column configuration changed")
         require(checksum(read_range(sheet, height, width)) == record["cells"],
                 "Managed data changed")
-        records[day.day] = (sheet.title, height, headers, record)
+        records[slot] = (sheet.title, height, headers, record)
     require(records and len(records) + 1 == len(book.sheetnames), "Unknown sheet")
     return records
 
@@ -117,7 +125,13 @@ def prepare(data, batch, config, replace):
     month = batch[0].day.isoformat()[:7]
     schema = [config[k] for k in ("date_column", "text_columns", "decimal_columns")]
     mapping = "2-" + sha256(json.dumps(schema).encode()).hexdigest()
+    hourly = batch[0].hour is not None
+    if hourly:
+        schema.append(config["time_column"])
+        mapping = "hourly-1-" + sha256(json.dumps(schema).encode()).hexdigest()
     book, records = open_report(data, month, mapping, {item.day: item for item in batch})
+    if hourly and data is not None:
+        require(set(records) == {item.hour for item in batch}, "Wrong hourly coverage")
     changed = False
     for item in batch:
         try:
@@ -146,7 +160,7 @@ def prepare(data, batch, config, replace):
 
 def apply_day(book, records, mapping, item, replace):
     day, tab, rows, digest = item.day, item.tab, item.rows, item.digest
-    old = records.get(day.day)
+    old = records.get(item.slot)
     if old:
         title, height, headers, record = old
         require(title == tab, "Day naming conflict")
@@ -176,7 +190,9 @@ def apply_day(book, records, mapping, item, replace):
     sheet.auto_filter.ref = area(len(rows), len(rows[0]))
     record = dict(date=day.isoformat(), range=sheet.auto_filter.ref, mapping=mapping,
                   source=digest, cells=checksum(rows))
-    records[day.day] = (tab, len(rows), rows[0], record)
+    if item.hour is not None:
+        record["hour"] = str(item.hour)
+    records[item.slot] = (tab, len(rows), rows[0], record)
     return True
 
 

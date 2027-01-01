@@ -2,6 +2,8 @@
 !/.gitignore
 !/*.py
 !/README.md
+!/HOURLY.md
+!/tests/test_hourly.py
 !/requirements.txt
 !/config.example.json
 !/samples/
