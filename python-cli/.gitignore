@@ -9,3 +9,5 @@
 !/tests/
 !/tests/test_daily.py
 !/tests/test_s3.py
+!/tests/test_demo.py
+!/tests/test_month.py
