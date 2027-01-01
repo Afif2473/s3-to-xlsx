@@ -1,13 +1,13 @@
 import argparse
 import csv
 import json
-import os
 import sys
 from datetime import date
 from pathlib import Path
 
+from publish import publish, report_lock, snapshot
 from validation import read_daily
-from workbook import publish, totals
+from workbook import Conflict, prepare, totals
 
 MONTHS = ("January February March April May June July August September October "
           "November December").split()
@@ -25,12 +25,14 @@ def route(path, day):
             or not isinstance(config["output_dir"], str) or not config["output_dir"].strip()):
         raise ValueError
     pattern = config["workbook_pattern"]
-    if pattern not in ("{MMMM} {yyyy}.xlsx", "Sales-{yyyy}-{MM}.xlsx"):
-        raise ValueError
+    names = {
+        "{MMMM} {yyyy}.xlsx": f"{MONTHS[day.month - 1]} {day.year:04}.xlsx",
+        "Sales-{yyyy}-{MM}.xlsx": f"Sales-{day.year:04}-{day.month:02}.xlsx",
+    }
     tab = {"{dd}": f"{day.day:02}", "{d}": str(day.day)}[config["sheet_pattern"]]
-    filename = (pattern.replace("{MMMM}", MONTHS[day.month - 1])
-                .replace("{yyyy}", f"{day.year:04}").replace("{MM}", f"{day.month:02}"))
-    return config, path.resolve().parent / config["output_dir"] / filename, tab
+    folder = path.resolve().parent / config["output_dir"]
+    target = folder / names.pop(pattern)
+    return config, target, folder / names.popitem()[1], tab
 
 
 def error(code, message):
@@ -42,6 +44,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--csv", type=Path, required=True)
     parser.add_argument("--date", required=True)
+    parser.add_argument("--replace", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--config", type=Path, default=Path(__file__).with_name("config.json"))
     args = parser.parse_args(argv)
@@ -49,7 +52,7 @@ def main(argv=None):
         day = date.fromisoformat(args.date)
         if day.isoformat() != args.date:
             raise ValueError
-        config, target, tab = route(args.config, day)
+        config, target, alternate, tab = route(args.config, day)
     except (ValueError, OSError, KeyError, TypeError):
         return error(2, "Check ISO date and configuration")
     try:
@@ -64,14 +67,22 @@ def main(argv=None):
     details = f"{day}  {target}  sheet={tab}  rows={len(rows)-1}"
     for i, total in zip(amounts, totals(rows, amounts)):
         details += f"  {rows[0][i]}={total:.2f}"
-    if os.path.lexists(target) or target.with_name("~$" + target.name).exists():
-        return error(5, f"CONFLICT  {day}  {target}  sheet={tab}")
-    if not args.check:
-        try:
-            publish(target, day, tab, rows, amounts, digest)
-        except FileExistsError:
-            return error(5, "Report already exists")
-        except Exception:
-            return error(6, "Report save or verification failed")
-    print("CHECKED" if args.check else "SAVED", details)
+    try:
+        with report_lock(target, args.check), report_lock(alternate, args.check):
+            if alternate.exists():
+                raise Conflict("Another supported filename exists for this month")
+            before = snapshot(target)
+            prepared = prepare(before, day, tab, rows, digest, config, args.replace)
+            if prepared is None:
+                status = "UNCHANGED"
+            elif args.check:
+                status = "CHECKED"
+            else:
+                publish(target, before, prepared, tab, rows, amounts)
+                status = "SAVED"
+    except Conflict as exc:
+        return error(5, f"CONFLICT  {day}  {target}  sheet={tab}  {exc}")
+    except Exception:
+        return error(6, "Report save or verification failed")
+    print(status, details)
     return 0

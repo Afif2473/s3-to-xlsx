@@ -1,75 +1,177 @@
 import json
-import os
+import re
+from datetime import date
 from decimal import Decimal
 from hashlib import sha256
-from pathlib import Path
-from tempfile import TemporaryDirectory
+from io import BytesIO
+from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
+
+
+class Conflict(Exception):
+    pass
+
+
+def require(ok, message="Unsupported or edited workbook"):
+    if not ok:
+        raise Conflict(message)
 
 
 def totals(rows, amounts):
     return [sum(row[i] for row in rows[1:]) for i in amounts]
 
 
-def verify(path, tab, rows, amounts, metadata):
-    book = load_workbook(path, read_only=True)
-    try:
-        sheet = book[tab]
-        info = book["_import"]
-        if (book.sheetnames != [tab, "_import"] or info.sheet_state != "hidden"
-                or list(info.values) != metadata):
-            raise ValueError("Unexpected report structure")
-        sums = [Decimal(0)] * len(amounts)
-        for expected, actual in zip(rows, sheet.rows, strict=True):
-            for value, cell in zip(expected, actual, strict=True):
-                if isinstance(value, Decimal):
-                    if cell.data_type != "n" or Decimal(str(cell.value)) != value:
-                        raise ValueError("Amount changed")
-                elif cell.value != value or (value is not None and cell.data_type != "s"):
-                    raise ValueError("Text changed")
-            if expected is not rows[0]:
-                for j, i in enumerate(amounts):
-                    sums[j] += Decimal(str(actual[i].value))
-        if sums != totals(rows, amounts):
-            raise ValueError("Totals changed")
-    finally:
-        book.close()
-
-
-def publish(target, day, tab, rows, amounts, digest):
-    book = Workbook()
-    sheet = book.active
-    sheet.title = tab
-    checksum = sha256()
-    for number, row in enumerate(rows, 1):
-        sheet.append(row)
+def checksum(rows, legacy=False):
+    result = sha256()
+    for row in rows:
         normalized = []
-        for i, value in enumerate(row, 1):
-            cell = sheet.cell(number, i)
+        for value in row:
+            kind = "s" if isinstance(value, str) else "n"
+            if value is None:
+                text = None
+            elif legacy or kind == "s":
+                text = str(value)
+            else:
+                number = Decimal(str(value))
+                text = str(number.normalize()) if number else "0"
+            normalized.append((kind, text))
+        result.update(json.dumps(normalized).encode())
+    return result.hexdigest()
+
+
+def area(height, width):
+    return f"A1:{get_column_letter(width)}{height}"
+
+
+def read_range(sheet, height, width):
+    require(2 <= height <= 1048574 and 1 <= width <= 256 and (height-1)*width <= 4000000)
+    for row in sheet.iter_rows(max_row=height, max_col=width):
+        for cell in row:
+            require(cell.data_type in ("s", "n"), "Managed cell type changed")
+        yield [cell.value for cell in row]
+
+
+def inspect(book, month, mapping, incoming):
+    info = book["_import"]
+    require(info.sheet_state == "hidden" and info.max_column == 2)
+    require(all(c.data_type == "s" for row in info for c in row))
+    items = list(info.values)
+    require(items.pop(0) == ("month", month), "Wrong reporting month")
+    records = {}
+    while items:
+        fields = ("date", "range", "mapping", "source", "cells")
+        require(tuple(k for k, v in items[:5]) == fields)
+        record = dict(items[:5])
+        del items[:5]
+        headers = []
+        while items and items[0][0] == "header":
+            headers.append(items.pop(0)[1])
+        day = date.fromisoformat(record["date"])
+        require(day.isoformat()[:7] == month and day.day not in records)
+        tabs = [s for s in book.sheetnames if s in (str(day.day), f"{day.day:02}")]
+        require(len(tabs) == 1, "Missing or duplicate day tab")
+        sheet = book[tabs[0]]
+        require(sheet.sheet_state == "visible" and not sheet.merged_cells.ranges)
+        height = int(re.search(r"[0-9]+$", record["range"])[0])
+        width = len(headers)
+        require(record["range"] == area(height, width))
+        require([sheet.cell(1, i+1).value for i in range(width)] == headers)
+        if record["mapping"] == "1":
+            rows, digest = incoming
+            require(record["source"] == digest and checksum(rows, True) == record["cells"],
+                    "First upgrade requires the original milestone 1 CSV")
+            record.update(mapping=mapping, cells=checksum(rows))
+        require(record["mapping"] == mapping, "Column configuration changed")
+        require(checksum(read_range(sheet, height, width)) == record["cells"],
+                "Managed data changed")
+        records[day.day] = (sheet.title, height, headers, record)
+    require(records and len(records) + 1 == len(book.sheetnames), "Unknown sheet")
+    return records
+
+
+def open_report(data, month, mapping, incoming):
+    if data is None:
+        book = Workbook()
+        book.remove(book.active)
+        book.create_sheet("_import").sheet_state = "hidden"
+        return book, {}
+    try:
+        with ZipFile(BytesIO(data)) as archive:
+            for name in archive.namelist():
+                require(re.fullmatch(r"(?:\[Content_Types\].xml|_rels/.rels|docProps/(?:app|core).xml|"
+                                     r"xl/(?:workbook.xml|styles.xml|sharedStrings.xml|theme/theme1.xml|"
+                                     r"_rels/workbook.xml.rels|worksheets/sheet[0-9]+.xml))", name))
+        book = load_workbook(BytesIO(data))
+        return book, inspect(book, month, mapping, incoming)
+    except Conflict:
+        raise
+    except Exception as exc:
+        raise Conflict("Invalid report or ownership metadata") from exc
+
+
+def prepare(data, day, tab, rows, digest, config, replace):
+    month = day.isoformat()[:7]
+    schema = [config[k] for k in ("date_column", "text_columns", "decimal_columns")]
+    mapping = "2-" + sha256(json.dumps(schema).encode()).hexdigest()
+    book, records = open_report(data, month, mapping, (rows, digest))
+    old = records.get(day.day)
+    if old:
+        title, height, headers, record = old
+        require(title == tab, "Day naming conflict")
+        if record["source"] == digest:
+            require(record["cells"] == checksum(rows))
+            # Version 1 needs one verified save to normalize numeric checksums.
+            if book["_import"]["B4"].value != "1":
+                return None
+        else:
+            require(replace, "Changed source requires --replace")
+        sheet = book[tab]
+        for cell in list(sheet._cells.values()):
+            if cell.row <= height and cell.column <= len(headers):
+                cell.value = None
+            elif cell.row <= len(rows) and cell.column <= len(rows[0]):
+                require(cell.value is None, "Expansion would overwrite occupied cells")
+    else:
+        sheet = book.create_sheet(tab)
+    for r, row in enumerate(rows, 1):
+        for c, value in enumerate(row, 1):
+            cell = sheet.cell(r, c)
+            cell.value = value
             if isinstance(value, str):
                 cell.data_type = "s"
-                cell.number_format = "@"
-            elif isinstance(value, Decimal):
-                cell.number_format = "0.00"
-            normalized.append((cell.data_type, str(value) if value is not None else None))
-        checksum.update(json.dumps(normalized).encode())
+            cell.number_format = "0.00" if isinstance(value, Decimal) else "@"
     sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = sheet.dimensions
-    metadata = [("month", day.isoformat()[:7]), ("date", day.isoformat()),
-                ("range", sheet.dimensions), ("mapping", "1"), ("source", digest),
-                ("cells", checksum.hexdigest())]
-    metadata.extend(("header", name) for name in rows[0])
+    sheet.auto_filter.ref = area(len(rows), len(rows[0]))
+    record = dict(date=day.isoformat(), range=sheet.auto_filter.ref, mapping=mapping,
+                  source=digest, cells=checksum(rows))
+    records[day.day] = (tab, len(rows), rows[0], record)
+    del book["_import"]
     info = book.create_sheet("_import")
     info.sheet_state = "hidden"
-    for key, value in metadata:
-        info.append([key, value])
-        info.cell(info.max_row, 2).data_type = "s"
+    info.append(["month", month])
+    for index, key in enumerate(sorted(records)):
+        title, _, headers, record = records[key]
+        book.move_sheet(title, offset=index-book.sheetnames.index(title))
+        for field, value in record.items():
+            info.append([field, value])
+        for name in headers:
+            info.append(["header", name])
+            info.cell(info.max_row, 2).data_type = "s"
+    book.active = book[tab]
+    return book, month, mapping, records
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=target.parent) as folder:
-        staged = Path(folder) / "report.xlsx"
-        book.save(staged)
-        verify(staged, tab, rows, amounts, metadata)
-        # Atomic create only, even if another process published during verification.
-        os.link(staged, target)
+
+def verify(path, prepared, tab, rows, amounts):
+    original, month, mapping, records = prepared
+    book, actual = open_report(path.read_bytes(), month, mapping, None)
+    if actual != records or book.sheetnames != original.sheetnames:
+        raise ValueError("Report structure changed")
+    sums = [Decimal(0)] * len(amounts)
+    for index, row in enumerate(read_range(book[tab], len(rows), len(rows[0]))):
+        if index:
+            for j, i in enumerate(amounts):
+                sums[j] += Decimal(str(row[i]))
+    if sums != totals(rows, amounts):
+        raise ValueError("Totals changed")

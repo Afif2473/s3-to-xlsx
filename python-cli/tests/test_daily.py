@@ -1,5 +1,6 @@
 import io
 import shutil
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
@@ -50,8 +51,8 @@ class Daily(unittest.TestCase):
         self.assertEqual(sheet["C2"].number_format, "0.00")
         book.close()
         before = self.report.read_bytes()
-        self.invoke(5, "--check")
-        self.invoke(5)
+        self.invoke(0, "--check")
+        self.assertIn("UNCHANGED", self.invoke(0))
         self.assertEqual(before, self.report.read_bytes())
 
     def test_literal_text(self):
@@ -92,3 +93,94 @@ class Daily(unittest.TestCase):
     def test_january(self):
         self.csv.write_text(self.csv.read_text().replace("2026-12-20", "2027-01-01"))
         self.assertIn("January 2027.xlsx  sheet=01", self.invoke(0, day="2027-01-01"))
+
+    def test_correction(self):
+        self.invoke(0)
+        original = self.csv.read_text()
+        self.csv.write_text(original.replace("12-20", "12-17"))
+        self.invoke(0, day="2026-12-17")
+        before = self.report.read_bytes()
+        self.csv.write_text(original.splitlines()[0] + "\n2026-12-20,00008,99.99\n")
+        self.invoke(5)
+        self.invoke(5, "--check")
+        self.invoke(0, "--check", "--replace")
+        self.assertEqual(before, self.report.read_bytes())
+        self.invoke(0, "--replace")
+        self.assertIn(before, [p.read_bytes() for p in self.report.parent.glob("*.bak.xlsx")])
+        book = load_workbook(self.report)
+        self.assertEqual(book.sheetnames, ["17", "20", "_import"])
+        self.assertEqual(book["17"]["C3"].value, 250)
+        self.assertEqual(book["20"]["C2"].value, 99.99)
+        self.assertIsNone(book["20"]["B3"].value)
+        book.close()
+        self.assertIn("UNCHANGED", self.invoke(0))
+
+    def test_manual_edits(self):
+        self.invoke(0)
+        book = load_workbook(self.report)
+        book["20"]["B2"] = "edited"
+        book.save(self.report)
+        before = self.report.read_bytes()
+        self.invoke(5, "--replace")
+        self.csv.write_text(self.csv.read_text().replace("12-20", "12-17"))
+        self.invoke(5, day="2026-12-17")
+        self.assertEqual(before, self.report.read_bytes())
+
+    def test_expansion(self):
+        self.invoke(0)
+        book = load_workbook(self.report)
+        book["20"]["B4"] = "occupied"
+        book.save(self.report)
+        before = self.report.read_bytes()
+        self.csv.write_text(self.csv.read_text().rstrip() + "\n2026-12-20,00010,2.00")
+        self.invoke(5, "--replace")
+        self.assertEqual(before, self.report.read_bytes())
+
+    def test_locks(self):
+        self.invoke(0)
+        before = self.report.read_bytes()
+        for lock in (self.report.with_suffix(".xlsx.lock"),
+                     self.report.with_name("~$" + self.report.name)):
+            lock.touch()
+            self.invoke(5)
+            lock.unlink()
+        if sys.platform == "win32":
+            with self.report.open("rb"):
+                self.invoke(5)
+        self.assertEqual(before, self.report.read_bytes())
+
+    def test_failures_preserve_report(self):
+        self.invoke(0)
+        before = self.report.read_bytes()
+        original = self.csv.read_text()
+        for value in ("NaN", "1.234"):
+            self.csv.write_text(original.replace("150.00", value))
+            self.invoke(4, "--replace")
+        self.csv.write_text(original.replace("12-20", "12-17"))
+        self.invoke(4, "--replace")
+        for method in ("openpyxl.Workbook.save", "workbook.verify", "publish.os.replace"):
+            with patch(method, side_effect=OSError):
+                self.invoke(6, day="2026-12-17")
+            self.assertEqual(before, self.report.read_bytes())
+        with patch("publish.snapshot", return_value=b"changed"):
+            self.invoke(5, day="2026-12-17")
+        self.assertEqual(before, self.report.read_bytes())
+
+    def test_duplicate_and_unknown_tabs(self):
+        self.csv.write_text(self.csv.read_text().replace("12-20", "12-01"))
+        self.invoke(0, day="2026-12-01")
+        original = self.report.read_bytes()
+        for title in ("1", "Summary"):
+            self.report.write_bytes(original)
+            book = load_workbook(self.report)
+            book.create_sheet(title)["A1"] = "protected"
+            book.save(self.report)
+            before = self.report.read_bytes()
+            self.invoke(5, "--replace", day="2026-12-01")
+            self.assertEqual(before, self.report.read_bytes())
+
+    def test_alternate_filename(self):
+        self.invoke(0)
+        self.report.rename(self.report.with_name("Sales-2026-12.xlsx"))
+        self.invoke(5)
+        self.assertFalse(self.report.exists())
