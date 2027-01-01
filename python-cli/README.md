@@ -74,6 +74,11 @@ macros and live editing are unsupported. Checksums detect accidental changes.
 
 Close Excel before importing. Writers lock both supported names, verify every
 managed day after staging and recheck the original before atomic publication.
+On Windows, generate the report under the account that will open it in Excel.
+Files staged by a sandbox or separate runner can retain private permissions.
+If Excel reports an invalid file format, try Get-FileHash on the exact path
+in PowerShell under your Excel account. An access denial indicates a permissions
+problem. Check access before attempting workbook repair.
 Use a private folder. Each update retains a read-only *.bak.xlsx copy of the
 prior report. Keep backups under the same access controls as sales data.
 To recover, close Excel, preserve the current file separately, copy the desired
@@ -141,10 +146,119 @@ streamed sizes must fit max_bytes (up to 64 MiB). Transient downloads get up
 to three attempts. Exit 3 covers missing objects, denied access, expired
 sessions and download failures. A denial cannot confirm whether a key exists.
 
+## Compare the synthetic December reports
+
+From python-cli, run the milestone 4 comparison offline with the repository's
+generator. It generates three days in a temporary directory, imports 20, 17,
+19 and 20 again, and compares every reopened row with its source. Expect OK.
+The repeat must leave the workbook byte-for-byte unchanged.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p test_demo.py -v
+```
+
+For a manual Excel check, use the existing local quarter fixtures under
+aws-demo/sales-q4-2026. Use a new folder name if demo-validation already exists.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+New-Item -ItemType Directory demo-validation | Out-Null
+Copy-Item config.example.json demo-validation/config.json
+$folder = '../aws-demo/sales-q4-2026/1/csv/daily-sales/day/year=2026/month=12'
+foreach ($day in '20','17','19','20') {
+    $date = "2026-12-$day"
+    $csv = "$folder/dailysales_${date}_${date}.csv"
+    .\.venv\Scripts\python.exe s3_to_excel.py --config demo-validation/config.json --csv $csv --date $date
+    if ($LASTEXITCODE -ne 0) { throw "Import failed for $date" }
+}
+Invoke-Item '.\demo-validation\reports\December 2026.xlsx'
+```
+
+Expect three SAVED messages followed by UNCHANGED. Check the visible tabs
+in this order. Select the indicated revenue cells and check Count and Sum
+in Excel's status bar. StationID in column D should retain five digits.
+
+| Tab | Revenue range | Count | Sum (MYR) |
+| --- | --- | ---: | ---: |
+| 17 | J2:J2669 | 2,668 | 249,120.96 |
+| 19 | J2:J2667 | 2,666 | 249,591.38 |
+| 20 | J2:J2677 | 2,676 | 245,632.37 |
+
+## Backfill a complete past month
+
+Run from python-cli. Use the same local config.s3.json and authorized account
+as for a single day. Check the output directory first. Keep demo reports
+separate from business reports. For a profile, omit --prompt-aws.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python s3_to_excel.py --config config.s3.json --month 2026-12 --prompt-aws --check
+& $python s3_to_excel.py --config config.s3.json --month 2026-12 --prompt-aws
+```
+
+Run the check first. It fetches each exact key, including days already in
+the report. Each invocation has one sign-in and downloads the month anew.
+For December expect 31 daily files. Review the count, total and destination
+before running the write command. An identical rerun returns UNCHANGED.
+Missing dates are listed on exit 3. Check permissions separately if access
+is denied. Fix invalid CSVs at the source or in an authorized staging area.
+Retry the full month after resolving the issue.
+
+The configured timezone determines whether the month has ended. Every calendar
+day needs a nonempty daily CSV with the same ordered headers. The four million
+data cell limit applies to the combined batch. Each file is limited to 64 MiB.
+All dates are validated before the report is loaded. A successful update
+saves once, verifies every managed day and publishes one workbook. A failed
+month cannot roll back a different month already published.
+
+If a previous day's export changed, review it with --date and --check.
+Prefer a single authorized --date correction with --replace, then rerun
+the month. Monthly --replace authorizes **all changed sources** for that
+month. Preview with --replace --check first. Manual edits still block writes.
+To restore a prior report, follow the backup steps under Input and safety.
+
+### Repeat the quarter test without AWS
+
+Use the repository's synthetic quarter. If fixtures are absent, run
+`& .\.venv\Scripts\python.exe ..\aws-demo\generate_sales.py` first.
+Choose a fresh folder for a first run. Reuse the same folder to test repeats.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+if (-not (Test-Path quarter-validation)) {
+    New-Item -ItemType Directory quarter-validation | Out-Null
+    Copy-Item config.example.json quarter-validation/config.json
+}
+foreach ($month in '10','11','12') {
+    $folder = "../aws-demo/sales-q4-2026/1/csv/daily-sales/day/year=2026/month=$month"
+    & $python s3_to_excel.py --month "2026-$month" --csv-dir $folder --config quarter-validation/config.json
+    if ($LASTEXITCODE -ne 0) { throw "Import stopped in month $month" }
+}
+```
+
+Local --csv-dir expects dailysales_YYYY-MM-DD_YYYY-MM-DD.csv with the same
+date twice. Open the three files in quarter-validation/reports. Check visible
+tabs run from 01 to the month's last day, in order. On December tab 20,
+select J2:J2677 and check the Excel status bar sum of RM 245,632.37.
+Close the workbooks without saving before rerunning.
+
+| 2026 month | Days | Transactions | Revenue (MYR) |
+| --- | ---: | ---: | ---: |
+| October | 31 | 82,856 | 7,633,385.17 |
+| November | 30 | 80,146 | 7,365,054.66 |
+| December | 31 | 82,877 | 7,626,779.43 |
+| Quarter | 92 | 245,879 | 22,625,219.26 |
+
 ## Handover
 
-Milestone 3 implements a single daily export. The analyst macro uses several
+The CLI expects one daily export per date. The analyst macro uses several
 hourly exports with different partitions. Confirm a complete daily object
 exists before production use. Never substitute an individual hour for a day.
-Live AWS permissions require a separate test. Milestone 4 compares against
-the repository's generated sales fixtures.
+The maintainer verified the live AWS demo check. Milestone 4 passed offline
+with 8,010 transactions and RM 744,344.71 across the three dates. Milestone 5
+passed all 30 tests. Desktop Excel opened all three local quarter reports
+read-only and confirmed tab order, numeric revenue counts and the totals above.
+The December Python process reached about 422 MiB of resident memory during
+the fresh import. Larger inputs and updates to populated months may need more.
+Monthly S3 tests use stubbed responses. Live monthly access, production schemas,
+company templates and the hourly workflow remain unverified.
