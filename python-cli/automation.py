@@ -62,12 +62,15 @@ def arguments(job, config, demo):
                                    + (["--demo"] if demo else []))
 
 
-def definition(job, sid, config, daily, minute, demo=False):
+def definition(job, sid, config, daily, minute, demo=False, *, once=None):
     task = ET.Element("Task", version="1.2", xmlns=NS)
     add = ET.SubElement
     add(add(task, "RegistrationInfo"), "Source").text = OWNER
     triggers = add(task, "Triggers")
-    if not demo:
+    if once is not None:
+        trigger = add(triggers, "TimeTrigger")
+        add(trigger, "StartBoundary").text = once.isoformat(timespec="seconds")
+    elif not demo:
         trigger = add(triggers, "CalendarTrigger")
         if job == "hourly":
             repetition = add(trigger, "Repetition")
@@ -83,7 +86,7 @@ def definition(job, sid, config, daily, minute, demo=False):
     settings = add(task, "Settings")
     for key, value in [("MultipleInstancesPolicy", "IgnoreNew"),
                        ("DisallowStartIfOnBatteries", "false"), ("StopIfGoingOnBatteries", "false"),
-                       ("StartWhenAvailable", "true"), ("Enabled", "true" if demo else "false"),
+                       ("StartWhenAvailable", "true"), ("Enabled", "true" if demo or once else "false"),
                        ("ExecutionTimeLimit", "PT2H")]:
         add(settings, key).text = value
     action = add(add(task, "Actions", Context="Author"), "Exec")
@@ -159,6 +162,13 @@ def smoke(job, sid):
                 change("/Delete", "/TN", name, "/F")
 
 
+def current_sid():
+    result = windows("whoami.exe", "/user", "/fo", "csv", "/nh")
+    if result.returncode:
+        raise RuntimeError("Windows account unavailable")
+    return next(csv.reader([result.stdout.decode("mbcs").strip()]))[-1]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["init", "test", "install", "status", "apply", "enable", "disable", "remove"])
@@ -169,10 +179,7 @@ def main():
     if args.action == "init":
         initialize()
         return
-    result = windows("whoami.exe", "/user", "/fo", "csv", "/nh")
-    if result.returncode:
-        raise RuntimeError("Windows account unavailable")
-    sid = next(csv.reader([result.stdout.decode("mbcs").strip()]))[-1]
+    sid = current_sid()
     for job in (["hourly", "daily"] if args.job == "both" else [args.job]):
         name = task_id(job, sid)
         config = ROOT / "automation" / (job + ".json")

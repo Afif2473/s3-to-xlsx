@@ -66,6 +66,44 @@ configuration. These commands log outcomes in automation.
 & $python scheduled.py hourly --config automation/hourly.json --check
 ```
 
+## One-time live vendor trial
+
+From python-cli, use a private test bucket and the daily automation settings
+for its region, bucket, reporting timezone and credential provider. The simulator
+uses the example sales schema and its own unique prefixes for all four feeds.
+Prepare once per reporting date. If the folder is already prepared, skip this step.
+
+```powershell
+.\.venv\Scripts\python.exe vendor_simulator.py prepare
+Invoke-Item .\vendor-trial\upload
+```
+
+Upload only the vendor-trial-* subfolder to the test bucket root, keeping its
+name and hierarchy. There should be 146 synthetic CSVs for yesterday and today.
+The fixture pre-generates all 24 hours to allow time for testing. Each hour has
+two transactions worth RM 400 combined. Do not upload the trial config.
+Use an authorized uploader. The retrieval account only needs object reads.
+
+```powershell
+.\.venv\Scripts\python.exe vendor_simulator.py check
+.\.venv\Scripts\python.exe vendor_simulator.py run
+Invoke-Item .\vendor-trial\reports
+```
+
+Check fetches current inputs without saving reports. Expect 48 rows and RM 9,600
+for yesterday, plus RM 400 per completed sales hour for the hourly job. At
+midnight the hourly job covers all 24 hours of yesterday. Run repeats the
+checks and registers two one-time Windows tasks for about one minute later.
+Stay signed in and keep the PC awake and terminal open. Expect SAVED for both
+on a first run. Repeats can return UNCHANGED. Review daily.jsonl and hourly.jsonl
+in vendor-trial. Temporary tasks are removed when the command finishes.
+The recurring tasks are independent and do not need enabling for this test.
+
+For a later date use a fresh directory by adding the same --folder argument
+to prepare, check and run. Only upload new test prefixes. Follow your test
+bucket retention policy for cleanup. The simulator does not upload or delete
+S3 objects.
+
 ## Install and control
 
 Install once per checkout. Skip install if status already lists both tasks.

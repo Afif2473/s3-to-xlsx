@@ -9,6 +9,7 @@
 !/schedule.example.json
 !/AUTOMATION.md
 !/tests/test_automation.py
+!/tests/test_vendor.py
 !/samples/
 !/samples/day.csv
 !/tests/
