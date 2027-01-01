@@ -2,10 +2,14 @@
 
 For hourly sales, dipping and receiving, see the [hourly workflow](HOURLY.md).
 For unattended Windows runs, see [automation setup and testing](AUTOMATION.md).
+Use the [manual acceptance checklist](MANUAL_TESTS.md) to test Excel, recovery
+and live S3 delivery without changing recurring tasks.
 Use --hourly for separate snapshots. The daily and monthly commands below
 continue to require complete daily exports.
 
-The CLI updates one closed XLSX per month. Use a separate empty output
+The CLI updates one XLSX per month. Closed-file mode is the default.
+Windows users can opt into [live daily updates](AUTOMATION.md#live-daily-updates).
+Use a separate empty output
 folder on a local filesystem supporting hard links (e.g. NTFS). Keep existing
 reports and templates elsewhere. Offline tests need no AWS account or Excel.
 
@@ -77,7 +81,8 @@ day. It cannot override a managed cell change. Keep the column settings stable.
 Only plain reports created here are supported. Extra sheets, templates,
 macros and live editing are unsupported. Checksums detect accidental changes.
 
-Close Excel before importing. Writers lock both supported names, verify every
+Close the report for corrections, month backfill and normal closed-file imports.
+Closed-file writers lock both supported names, verify every
 managed day after staging and recheck the original before atomic publication.
 On Windows, generate the report under the account that will open it in Excel.
 Files staged by a sandbox or separate runner can retain private permissions.

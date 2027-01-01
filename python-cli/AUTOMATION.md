@@ -3,7 +3,50 @@
 Use the Python virtual environment from the [setup guide](README.md).
 Run PowerShell in python-cli as the Windows account that will open the reports.
 The PC must be running with that account signed in. A locked session is fine.
-No console prompt or open Excel session is needed. Close reports before updates.
+No console prompt or open Excel session is needed. Close reports before updates
+unless using live daily updates below.
+
+## Live daily updates
+
+Install the pinned requirements in the project virtual environment. On Windows,
+pywin32 connects to the running desktop Excel application. Set
+`"live_daily": true` in automation/daily.json for the scheduled daily job.
+No scheduler reinstallation is required. For manual imports set the flag in
+the JSON file selected by --config. Omit it or use false for closed-only mode.
+Changing the flag does not enable a disabled task or reset recovery history.
+
+Only a new day in a saved, writable Python-generated local XLSX can be inserted
+live. Use a single visible workbook window in the same Windows session, leave
+one tab selected and turn AutoSave off. Finish typing and save pending edits
+before the job runs. Unsaved edits or a busy report defer the import to the
+normal retry queue. Existing managed edits and changed CSVs stop for review.
+Close the report for --replace, --month or a legacy metadata upgrade.
+
+The importer checks the exact path, backs up the original file, temporarily
+pauses Excel interaction and events, inserts the day in order, verifies an
+Excel preview and saves through Excel. It checks the saved file before
+reporting success. The selected tab stays selected. Live Excel saves cannot
+use the closed-file atomic replacement procedure. Rollback is best effort.
+After a save or verification failure, inspect the open report and backup
+before saving further edits. Excel automation can clear Undo history.
+An inaccessible running instance or a modal dialog can delay the job.
+
+At a month boundary the CLI creates the new month's file on disk. It does not
+open it automatically. Hourly snapshots are unaffected. A previous cutoff can
+stay open while the next one is created. Close an open snapshot if rechecking
+that same cutoff.
+
+To run the separate desktop integration test, close any other January 2027.xlsx
+and run from python-cli. This uses synthetic data and closes its own Excel instance.
+
+```powershell
+$env:S3_EXCEL_LIVE_TEST = '1'
+try {
+    & .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_live.py -v
+} finally {
+    Remove-Item Env:S3_EXCEL_LIVE_TEST
+}
+```
 
 ## First setup on another PC
 
