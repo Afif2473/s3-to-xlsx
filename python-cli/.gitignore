@@ -10,6 +10,7 @@
 !/AUTOMATION.md
 !/tests/test_automation.py
 !/tests/test_vendor.py
+!/tests/test_recovery.py
 !/samples/
 !/samples/day.csv
 !/tests/

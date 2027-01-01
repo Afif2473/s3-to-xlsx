@@ -140,10 +140,79 @@ runner or logging failure. See the setup guide for codes 0 through 6.
 If no entry appears, check the task action, virtual environment and permissions.
 Use the corresponding CLI command with --check to diagnose failures.
 
-Windows can start a missed task when available, but does not replay every
-missed period. Overlapping starts of the same job are ignored. For missing
-fuel snapshots rerun each affected --hourly --date YYYY-MM-DD --through-hour H.
-For a missed daily report use --date YYYY-MM-DD. Verify with --check first.
+### Recovery queue
+
+The installed tasks use scheduled.py with automation/daily.json and
+automation/hourly.json. Existing tasks pick up recovery on their next run.
+The first launch starts with yesterday or the last completed hour. Older
+JSONL entries and historical periods are not imported into the queue.
+Changing source paths, bucket, reporting timezone, output folder or mapping
+starts a separate history. Trials, offline demos and --check do not move
+the recurring job's checkpoint.
+
+After downtime, the next launch queues every gap since the last tracked
+period. Each launch handles up to six periods, newest first and then the
+oldest outstanding work. Further launches drain the backlog. Each missed
+hour gets its own full snapshot including both fuel exports. This can read
+earlier sales files repeatedly and increase S3 requests and local storage.
+Each period is published independently. A failed period cannot publish a
+partial workbook. Windows ignores concurrent starts of the same task.
+
+Run from python-cli to see outstanding work first. Periods use the reporting
+timezone. Update timestamps use UTC.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+& $python scheduled.py hourly --config automation/hourly.json --history
+& $python scheduled.py daily --config automation/daily.json --history
+```
+
+| State | Meaning |
+| --- | --- |
+| PENDING | A new or interrupted period is waiting for processing. |
+| RETRY | A missing file, network problem or busy workbook can be retried. |
+| DONE | SAVED or UNCHANGED. Future scheduled runs skip this period. |
+| REVIEW | Check the cause before explicitly retrying. |
+
+By default the job waits five minutes between rounds and makes up to three
+attempts per launch, six in total per period. Existing per-object S3 retries
+still apply. Set `"retry_minutes": 5` in either job JSON to customize the
+delay (0 to 15). Zero defers retries until the next launch. No task
+reinstallation is needed. The original date and cutoff stay fixed during
+retries. A review item stays visible even if later runs succeed.
+
+Check the matching JSONL file for individual attempts and missing inputs.
+ACCESS stops the current launch. Check the credential or object permission.
+INVALID_DATA, CONFLICT and publication errors require investigation. Close
+Excel before retrying a lock. Never remove an import lock while a writer
+is running. For corrections, follow the [daily](README.md) or
+[hourly](HOURLY.md) workflow. DONE periods are not polled for source changes.
+Use an explicit --check for a historical source suspected of changing.
+
+After resolving the problem, substitute an actual RETRY or REVIEW period
+from history. These commands start a new attempt budget for that period.
+They never authorize --replace.
+
+```powershell
+& $python scheduled.py hourly --config automation/hourly.json --retry 2027-01-01T08
+& $python scheduled.py daily --config automation/daily.json --retry 2026-12-31
+```
+
+Keep automation/hourly.sqlite3 and automation/daily.sqlite3 on the local PC.
+They store periods, outcomes, timestamps, attempts and configuration fingerprints.
+Deleting a database loses the pending queue. JSONL files retain the attempt
+history. An interrupted write can leave a lock file requiring manual review.
+
+To rehearse offline, run the following test. It simulates a three-hour outage,
+a late receiving file, an interrupted import, a locked workbook and other
+failures in temporary directories. Expect OK and no live S3 requests.
+
+```powershell
+& $python -m unittest discover -s tests -p test_recovery.py -v
+```
+
+### Stop or uninstall
+
 Keep disabled while changing account, checkout or bucket. Remove tasks before
 moving the checkout. Removal retains reports, local settings and credentials.
 
