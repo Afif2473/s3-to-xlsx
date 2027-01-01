@@ -66,8 +66,9 @@ distinct headers and record widths only. The program stages and verifies
 the set before publishing together. It never overwrites a snapshot.
 Changed files or managed cells cause a conflict. For an approved correction,
 use a separate output directory and retain the original for comparison.
-Hourly mode rejects --replace. No station enrichment, dashboard, email or
-scheduling is included.
+Hourly mode rejects --replace. Use [Windows automation](AUTOMATION.md)
+for recurring runs. Station enrichment, dashboards and email remain outside
+this pilot.
 
 ## Macro reference
 

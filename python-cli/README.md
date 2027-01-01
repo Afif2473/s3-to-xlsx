@@ -1,6 +1,7 @@
 # Sales imports from S3 or local CSVs
 
 For hourly sales, dipping and receiving, see the [hourly workflow](HOURLY.md).
+For unattended Windows runs, see [automation setup and testing](AUTOMATION.md).
 Use --hourly for separate snapshots. The daily and monthly commands below
 continue to require complete daily exports.
 
