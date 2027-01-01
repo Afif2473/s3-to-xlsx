@@ -85,7 +85,22 @@ def interactive_session():
 
 
 def client_for(config, prompt=False):
-    session = interactive_session() if prompt else boto3.Session(profile_name=config.get("aws_profile"))
+    provider = config.get("credential_provider", "aws")
+    if prompt:
+        session = interactive_session()
+    elif provider == "windows":
+        if config.get("aws_profile") or sys.platform != "win32":
+            raise SourceError("Windows credentials require Windows and a null AWS profile")
+        from windows_auth import read_automation_keys
+        try:
+            key, secret = read_automation_keys()
+        except (OSError, ValueError):
+            raise SourceError("Check the S3ExcelPython/Automation entry in Windows Credential Manager") from None
+        session = boto3.Session(aws_access_key_id=key, aws_secret_access_key=secret)
+    elif provider == "aws":
+        session = boto3.Session(profile_name=config.get("aws_profile"))
+    else:
+        raise SourceError("Invalid credential provider")
     # Own the retry budget so a failed body read counts as an attempt too.
     options = Config(connect_timeout=5, read_timeout=20,
                      retries={"total_max_attempts": 1, "mode": "standard"})

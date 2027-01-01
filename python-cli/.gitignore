@@ -6,6 +6,9 @@
 !/tests/test_hourly.py
 !/requirements.txt
 !/config.example.json
+!/schedule.example.json
+!/AUTOMATION.md
+!/tests/test_automation.py
 !/samples/
 !/samples/day.csv
 !/tests/
