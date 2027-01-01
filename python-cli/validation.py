@@ -4,6 +4,8 @@ import re
 from decimal import Decimal
 from hashlib import sha256
 
+MAX_BYTES = 64 * 1024 * 1024
+
 
 def require(condition, message):
     if not condition:
@@ -18,10 +20,12 @@ def money(value, line):
 
 
 def read_daily(path, day, config):
-    limit = 64 * 1024 * 1024
     with path.open("rb") as source:
-        raw = source.read(limit + 1)
-    require(len(raw) <= limit, "CSV exceeds 64 MiB")
+        return parse_daily(source.read(MAX_BYTES + 1), day, config)
+
+
+def parse_daily(raw, day, config):
+    require(len(raw) <= MAX_BYTES, "CSV exceeds 64 MiB")
     reader = csv.reader(io.StringIO(raw.decode("utf-8-sig"), newline=""), strict=True)
     header = next(reader, [])
     require(0 < len(header) <= 256, "Expected 1 to 256 columns")

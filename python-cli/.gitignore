@@ -8,3 +8,4 @@
 !/samples/day.csv
 !/tests/
 !/tests/test_daily.py
+!/tests/test_s3.py

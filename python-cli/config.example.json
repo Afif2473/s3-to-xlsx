@@ -1,4 +1,11 @@
 {
+  "aws_profile": null,
+  "region": "ap-southeast-2",
+  "bucket": "example-sales-bucket",
+  "prefix": "1/csv/daily-sales/day/",
+  "key_pattern": "year={yyyy}/month={MM}/dailysales_{date}_{date}.csv",
+  "timezone": "Asia/Kuala_Lumpur",
+  "max_bytes": 67108864,
   "output_dir": "reports",
   "date_column": "SaleDate",
   "text_columns": ["StationID"],
