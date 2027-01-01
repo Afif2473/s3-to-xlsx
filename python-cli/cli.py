@@ -104,15 +104,22 @@ def main(argv=None, clock=None, diagnostics=None):
             with report_lock(target, args.check), report_lock(alternate, args.check):
                 if alternate.exists():
                     raise Conflict("Another supported filename exists for this month")
-                before = snapshot(target)
-                prepared = prepare(before, batch, config, args.replace)
-                if prepared is None:
-                    status = "UNCHANGED"
-                elif args.check:
-                    status = "CHECKED"
+                try:
+                    before = snapshot(target)
+                except ReportBusy:
+                    if args.month or args.replace or config.get("live_daily") is not True:
+                        raise
+                    from live_excel import update_open
+                    status = update_open(target, batch, config, args.check)
                 else:
-                    publish(target, before, prepared, batch)
-                    status = "SAVED"
+                    prepared = prepare(before, batch, config, args.replace)
+                    if prepared is None:
+                        status = "UNCHANGED"
+                    elif args.check:
+                        status = "CHECKED"
+                    else:
+                        publish(target, before, prepared, batch)
+                        status = "SAVED"
     except Conflict as exc:
         if diagnostics is not None and isinstance(exc, ReportBusy):
             diagnostics["reason"] = "LOCKED"

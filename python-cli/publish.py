@@ -56,6 +56,17 @@ def snapshot(target):
         raise Conflict("Cannot read report") from exc
 
 
+def save_backup(target, before, folder):
+    backup = target.with_suffix(f".{uuid4().hex}.bak.xlsx")
+    copy = Path(folder) / "backup.xlsx"
+    copy.write_bytes(before)
+    if copy.read_bytes() != before:
+        raise ValueError("Backup verification failed")
+    os.link(copy, backup)
+    copy.unlink()
+    backup.chmod(stat.S_IREAD)
+
+
 def publish(target, before, prepared, batch):
     with TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / "report.xlsx"
@@ -65,14 +76,7 @@ def publish(target, before, prepared, batch):
         except Conflict as exc:
             raise ValueError("Verification failed") from exc
         if before is not None:
-            backup = target.with_suffix(f".{uuid4().hex}.bak.xlsx")
-            copy = Path(folder) / "backup.xlsx"
-            copy.write_bytes(before)
-            if copy.read_bytes() != before:
-                raise ValueError("Backup verification failed")
-            os.link(copy, backup)
-            copy.unlink()
-            backup.chmod(stat.S_IREAD)
+            save_backup(target, before, folder)
         if snapshot(target) != before:
             raise Conflict("Report changed during import")
         if before is None:

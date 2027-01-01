@@ -11,6 +11,7 @@
   "time_column": "SaleTime",
   "max_bytes": 67108864,
   "output_dir": "reports",
+  "live_daily": false,
   "date_column": "SaleDate",
   "text_columns": ["StationID"],
   "decimal_columns": ["RevenueMYR"],
