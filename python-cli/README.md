@@ -1,4 +1,8 @@
-# Daily CSV import from S3 or a local file
+# Sales imports from S3 or local CSVs
+
+For hourly sales, dipping and receiving, see the [hourly workflow](HOURLY.md).
+Use --hourly for separate snapshots. The daily and monthly commands below
+continue to require complete daily exports.
 
 The CLI updates one closed XLSX per month. Use a separate empty output
 folder on a local filesystem supporting hard links (e.g. NTFS). Keep existing
@@ -251,14 +255,13 @@ Close the workbooks without saving before rerunning.
 
 ## Handover
 
-The CLI expects one daily export per date. The analyst macro uses several
-hourly exports with different partitions. Confirm a complete daily object
-exists before production use. Never substitute an individual hour for a day.
+Never substitute an individual hour for a daily file.
 The maintainer verified the live AWS demo check. Milestone 4 passed offline
 with 8,010 transactions and RM 744,344.71 across the three dates. Milestone 5
 passed all 30 tests. Desktop Excel opened all three local quarter reports
 read-only and confirmed tab order, numeric revenue counts and the totals above.
 The December Python process reached about 422 MiB of resident memory during
 the fresh import. Larger inputs and updates to populated months may need more.
-Monthly S3 tests use stubbed responses. Live monthly access, production schemas,
-company templates and the hourly workflow remain unverified.
+The hourly pilot passed the expanded 36-test suite. Desktop Excel verified the
+22-hour synthetic snapshot. Monthly and hourly S3 tests use simulated responses.
+Live monthly and hourly access, production schemas and templates remain unverified.
