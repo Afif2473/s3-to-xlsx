@@ -172,6 +172,26 @@ reopened file. It closes its Excel instance and removes the temporary task
 and files. It does not enable recurring jobs or advance their recovery queues.
 Unset the trial variable outside this test to keep normal test discovery offline.
 
+### Rehearse a late receiving file
+
+With the uploaded synthetic trial and its local upload folder still available,
+run this optional read-only check. A missing key may return access denied if the
+test account cannot distinguish absent keys. Keep production permissions unchanged.
+
+```powershell
+$env:S3_EXCEL_RECOVERY_TRIAL = 'vendor-trial'
+try {
+    & .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_recovery.py -k LiveRecovery -v
+} finally {
+    Remove-Item Env:S3_EXCEL_RECOVERY_TRIAL
+}
+```
+
+The first receiving request uses a deliberately absent key. After one minute
+the retry uses the existing trial key. Expect SOURCE then SAVED and OK.
+The test verifies no early publication, three matching CSVs, a workbook and
+DONE after two attempts in temporary storage. No bucket changes are made.
+
 ## Install and control
 
 Install once per checkout. Skip install if status already lists both tasks.

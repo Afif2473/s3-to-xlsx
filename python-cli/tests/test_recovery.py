@@ -1,16 +1,67 @@
 import io
 import json
+import os
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from uuid import uuid4
+from zoneinfo import ZoneInfo
 from unittest.mock import Mock, patch
 
 import recovery
 import scheduled
 import s3_source
 import vendor_simulator
+
+
+@unittest.skipUnless(os.environ.get("S3_EXCEL_RECOVERY_TRIAL"), "Requires synthetic S3 trial")
+class LiveRecovery(unittest.TestCase):
+    def test_late_receiving(self):
+        """Exercise a real S3 missing key and a real retry without writing to S3."""
+        trial = Path(os.environ["S3_EXCEL_RECOVERY_TRIAL"]).resolve()
+        config = json.loads((trial / "config.json").read_text(encoding="utf-8-sig"))
+        for key in ("hourly_prefix", "dipping_prefix", "receiving_prefix"):
+            self.assertRegex(config[key], r"^vendor-trial-[0-9a-f]{10}/1/csv/")
+        days = sorted((trial / "upload").rglob("dailysales_????-??-??_????-??-??.csv"))
+        self.assertTrue(days, "Prepare and upload the complete synthetic trial first")
+        day = days[-1].name.split("_")[1]
+        now = datetime.fromisoformat(day + "T01:15").replace(tzinfo=ZoneInfo(config["timezone"]))
+        config.update(output_dir="reports", retry_minutes=1)
+        download = s3_source.download
+        reads = []
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "hourly.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            output = root / "reports/hourly" / f"{day}_00"
+
+            def delay_receiving(client, params, limit):
+                if params["Key"].startswith(config["receiving_prefix"]):
+                    reads.append(params["Key"])
+                    self.assertFalse(output.exists())
+                    if len(reads) == 1:
+                        params = dict(params, Key=params["Key"] + ".absent-" + uuid4().hex)
+                return download(client, params, limit)
+
+            with patch("s3_source.download", side_effect=delay_receiving):
+                code = scheduled.run("hourly", path, recover=True,
+                                     clock=lambda: now.astimezone(timezone.utc))
+            events = [json.loads(line) for line in (root / "hourly.jsonl").read_text().splitlines()]
+            self.assertEqual(code, 0, events[-1]["status"])
+            self.assertEqual([e["status"] for e in events], ["SOURCE", "SAVED"])
+            self.assertEqual(events[0]["missing"], ["fuelreceiving 00:00"])
+            self.assertEqual(len(reads), 2)
+            self.assertEqual(reads[0], reads[1])
+            for csv in output.glob("*.csv"):
+                expected, = (trial / "upload").rglob(csv.name)
+                self.assertEqual(csv.read_bytes(), expected.read_bytes())
+            self.assertEqual(len(list(output.glob("*.csv"))), 3)
+            self.assertEqual(len(list(output.glob("*.xlsx"))), 1)
+            with closing(recovery.connect("hourly", path)) as db:
+                self.assertEqual(db.execute("SELECT state, attempts FROM periods").fetchall(),
+                                 [("DONE", 2)])
 
 
 class RecoveryTests(unittest.TestCase):
