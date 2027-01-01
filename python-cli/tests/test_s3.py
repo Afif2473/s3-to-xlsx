@@ -140,3 +140,35 @@ class S3Tests(unittest.TestCase):
             options = session.return_value.client.call_args.kwargs
             self.assertEqual(options["region_name"], "ap-southeast-2")
             self.assertEqual(options["config"].retries["total_max_attempts"], 1)
+
+    def test_prompt_check(self):
+        self.factory.side_effect = CLIENT_FOR
+        self.response()
+        with patch("s3_source.sys.stdin") as terminal, patch("s3_source.boto3.Session") as session, patch(
+                "s3_source.getpass.getpass", side_effect=["demo-id", "demo-secret", ""]) as prompt:
+            terminal.isatty.return_value = True
+            session.return_value.client.return_value = self.factory.return_value
+            output = self.invoke(0, "--prompt-aws", "--date", DATE, "--check")
+            session.assert_called_once_with(aws_access_key_id="demo-id",
+                                            aws_secret_access_key="demo-secret",
+                                            aws_session_token=None)
+            self.assertEqual(prompt.call_count, 3)
+            self.assertNotIn("demo-secret", output)
+            self.assertNotIn("demo-id", output)
+            self.assertFalse(self.report.parent.exists())
+
+    def test_prompt_refuses_unsafe_input(self):
+        self.factory.side_effect = CLIENT_FOR
+        with patch("s3_source.sys.stdin") as terminal, patch("s3_source.boto3.Session") as session, patch(
+                "s3_source.getpass.getpass") as prompt:
+            terminal.isatty.return_value = False
+            self.invoke(3, "--prompt-aws", "--date", DATE)
+            self.invoke(2, "--prompt-aws", "--csv", "unused.csv", "--date", DATE)
+            prompt.assert_not_called()
+            terminal.isatty.return_value = True
+            for failure in (KeyboardInterrupt, EOFError, s3_source.getpass.GetPassWarning):
+                prompt.side_effect = failure
+                self.invoke(3, "--prompt-aws", "--date", DATE)
+            prompt.side_effect = ["demo-id", ""]
+            self.invoke(3, "--prompt-aws", "--date", DATE)
+            session.assert_not_called()
