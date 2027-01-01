@@ -1,13 +1,19 @@
 """Set S3_EXCEL_LIVE_TEST=1 to run with a disposable Excel instance on Windows."""
 import os
+import json
 import tempfile
+import time
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from openpyxl import load_workbook
 
 import cli
+import automation
+import s3_source
 from live_demo import setup, import_day
 
 
@@ -111,3 +117,91 @@ class DesktopExcel(unittest.TestCase):
             self.assertEqual(reopened.sheetnames, ["01", "02", "03", "_import"])
             reopened.close()
             run(1, "UNCHANGED")
+
+
+@unittest.skipUnless(os.environ.get("S3_EXCEL_VENDOR_TRIAL"), "Requires an uploaded synthetic S3 trial")
+class ScheduledS3Excel(unittest.TestCase):
+    """Read yesterday's trial object twice through the real Windows task action."""
+
+    def wait_for_result(self, log, offset, expected):
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            if log.exists():
+                lines = log.read_bytes()[offset:]
+                if lines.endswith(b"\n"):
+                    event = json.loads(lines)
+                    self.assertFalse(event["demo"] or event["check"])
+                    self.assertEqual((event["code"], event["status"]), (0, expected))
+                    print("Scheduled daily import", event["started"], expected, flush=True)
+                    return
+            time.sleep(1)
+        self.fail("Timed out waiting for the temporary daily task")
+
+    def test_scheduled_live_import(self):
+        import win32com.client as com
+        trial = Path(os.environ["S3_EXCEL_VENDOR_TRIAL"]).resolve()
+        settings = json.loads((trial / "config.json").read_text(encoding="utf-8-sig"))
+        self.assertRegex(settings["prefix"], r"^vendor-trial-[0-9a-f]{10}/1/csv/daily-sales/day/$")
+        day = s3_source.sales_day(None, settings, None)
+        key = s3_source.request(settings, day)[0]["Key"]
+        fixture = trial / "upload" / key
+        self.assertTrue(fixture.is_file(), "Prepare and upload a trial covering yesterday first")
+        # Keep the seed in the same month even if yesterday was the first.
+        seed = day - timedelta(days=1) if day.day > 1 else day + timedelta(days=1)
+        settings.update(live_daily=True, output_dir="reports")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            config = folder / "config.json"
+            config.write_text(json.dumps(settings), encoding="utf-8")
+            target, _, tab = cli.route(config, day, settings)
+            _, _, first = cli.route(config, seed, settings)
+            csv = folder / "seed.csv"
+            csv.write_text(f"SaleDate,StationID,RevenueMYR\n{seed},00008,150.00\n")
+            self.assertEqual(cli.main(["--config", str(config), "--date", str(seed),
+                                       "--csv", str(csv)]), 0)
+            before = target.read_bytes()
+            sid = automation.current_sid()
+            name = automation.task_id("daily", sid) + " live trial " + uuid4().hex
+            log = folder / "daily.jsonl"
+            app = com.DispatchEx("Excel.Application")
+            book = None
+            try:
+                app.Visible = True
+                book = app.Workbooks.Open(str(target))
+                book.ActiveSheet.Range("B2").Select()
+                start = datetime.now() + timedelta(seconds=20)
+                xml = automation.definition("daily", sid, config, "03:30", 15, once=start)
+                automation.create(name, xml)
+                try:
+                    print("One-time Windows trigger", start.isoformat(timespec="seconds"), flush=True)
+                    self.wait_for_result(log, 0, "SAVED")
+                    self.assertEqual([s.Name for s in book.Sheets], sorted([first, tab]) + ["_import"])
+                    self.assertTrue(book.Saved)
+                    self.assertEqual(book.ActiveSheet.Name, first)
+                    self.assertEqual(app.Selection.Address, "$B$2")
+                    self.assertEqual(book.Sheets(first).Range("C2").Value2, 150)
+                    sheet = book.Sheets(tab)
+                    self.assertEqual(sheet.UsedRange.Rows.Count, 49)
+                    self.assertEqual(sheet.Range("C2").Value2, "00008")
+                    self.assertEqual(app.WorksheetFunction.Sum(sheet.Range("D2:D49")), 9600)
+                    after = target.read_bytes()
+                    offset = log.stat().st_size
+                    automation.change("/Run", "/TN", name)
+                    self.wait_for_result(log, offset, "UNCHANGED")
+                    self.assertEqual(target.read_bytes(), after)
+                    self.assertEqual([p.read_bytes() for p in target.parent.glob("*.bak.xlsx")],
+                                     [before])
+                finally:
+                    if automation.query(name, "daily", config) is not None:
+                        automation.change("/Delete", "/TN", name, "/F")
+            finally:
+                app.Interactive = True
+                if book is not None:
+                    book.Close(SaveChanges=False)
+                app.Quit()
+            saved = load_workbook(target)
+            try:
+                self.assertEqual(saved[tab]["C2"].value, "00008")
+                self.assertEqual(sum(c.value for c in saved[tab]["D"][1:]), 9600)
+            finally:
+                saved.close()

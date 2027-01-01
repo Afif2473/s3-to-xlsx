@@ -147,6 +147,31 @@ to prepare, check and run. Only upload new test prefixes. Follow your test
 bucket retention policy for cleanup. The simulator does not upload or delete
 S3 objects.
 
+### Verify a scheduled S3 import with Excel open
+
+Run this optional test after uploading the full synthetic trial above. The
+trial must include yesterday in its configured timezone. Use the same folder
+name as for prepare. Close other Excel workbooks with the same monthly filename.
+
+```powershell
+$env:S3_EXCEL_VENDOR_TRIAL = 'vendor-trial'
+try {
+    & .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_live.py -k ScheduledS3Excel -v
+} finally {
+    Remove-Item Env:S3_EXCEL_VENDOR_TRIAL
+}
+```
+
+Leave the test window open and do not edit it. The test seeds a disposable
+report with a neighboring day in the same month. A one-time Windows trigger
+fires after about 20 seconds. The scheduled process reads yesterday's CSV
+from S3 and inserts a new tab in the open report. The test invokes the same
+task again to check duplicate protection. Expect SAVED, UNCHANGED and OK.
+The test checks 48 rows, RM 9,600, the selected cell, the backup and the
+reopened file. It closes its Excel instance and removes the temporary task
+and files. It does not enable recurring jobs or advance their recovery queues.
+Unset the trial variable outside this test to keep normal test discovery offline.
+
 ## Install and control
 
 Install once per checkout. Skip install if status already lists both tasks.

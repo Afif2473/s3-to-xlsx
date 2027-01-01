@@ -288,6 +288,13 @@ Invoke-Item "$trial\reports"
 - [ ] Repeat the run in the same hour. Expect UNCHANGED for both. Compare
   `& $py automation.py status` with step 1. The recurring states must match.
 
+### Optional scheduled S3 test with an open report
+
+Follow the [combined desktop test](AUTOMATION.md#verify-a-scheduled-s3-import-with-excel-open).
+Set `$env:S3_EXCEL_VENDOR_TRIAL = $trial` for the folder created in section 6.
+Expect the new tab to appear without changing the selected cell. The repeated
+import must leave the saved workbook byte-for-byte identical.
+
 ### Optional live lock recovery
 
 Open yesterday's trial workbook in Excel and leave it open. Use this command
