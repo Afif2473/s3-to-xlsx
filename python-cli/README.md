@@ -1,5 +1,6 @@
 # Sales imports from S3 or local CSVs
 
+For a fresh Windows installation, follow the [deployment guide](DEPLOYMENT.md).
 For hourly sales, dipping and receiving, see the [hourly workflow](HOURLY.md).
 For unattended Windows runs, see [automation setup and testing](AUTOMATION.md).
 Use the [manual acceptance checklist](MANUAL_TESTS.md) to test Excel, recovery
@@ -269,5 +270,6 @@ read-only and confirmed tab order, numeric revenue counts and the totals above.
 The December Python process reached about 422 MiB of resident memory during
 the fresh import. Larger inputs and updates to populated months may need more.
 The hourly pilot passed the expanded 36-test suite. Desktop Excel verified the
-22-hour synthetic snapshot. Monthly and hourly S3 tests use simulated responses.
-Live monthly and hourly access, production schemas and templates remain unverified.
+22-hour synthetic snapshot. Synthetic S3 trials covered scheduled daily and
+hourly retrieval, live daily Excel insertion and delayed receiving recovery.
+Live full-month S3 backfill, company feeds and templates remain unverified.

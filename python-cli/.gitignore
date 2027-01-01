@@ -2,6 +2,9 @@
 !/.gitignore
 !/*.py
 !/README.md
+!/DEPLOYMENT.md
+!/wheelhouse.sha256
+!/tests/test_package.py
 !/HOURLY.md
 !/tests/test_hourly.py
 !/requirements.txt
