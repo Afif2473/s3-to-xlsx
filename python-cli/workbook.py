@@ -79,7 +79,9 @@ def inspect(book, month, mapping, incoming):
         require(record["range"] == area(height, width))
         require([sheet.cell(1, i+1).value for i in range(width)] == headers)
         if record["mapping"] == "1":
-            rows, digest = incoming
+            entry = incoming.get(day)
+            require(entry, "Upgrade with original daily CSV first")
+            rows, digest = entry.rows, entry.digest
             require(record["source"] == digest and checksum(rows, True) == record["cells"],
                     "First upgrade requires the original milestone 1 CSV")
             record.update(mapping=mapping, cells=checksum(rows))
@@ -111,11 +113,39 @@ def open_report(data, month, mapping, incoming):
         raise Conflict("Invalid report or ownership metadata") from exc
 
 
-def prepare(data, day, tab, rows, digest, config, replace):
-    month = day.isoformat()[:7]
+def prepare(data, batch, config, replace):
+    month = batch[0].day.isoformat()[:7]
     schema = [config[k] for k in ("date_column", "text_columns", "decimal_columns")]
     mapping = "2-" + sha256(json.dumps(schema).encode()).hexdigest()
-    book, records = open_report(data, month, mapping, (rows, digest))
+    book, records = open_report(data, month, mapping, {item.day: item for item in batch})
+    changed = False
+    for item in batch:
+        try:
+            if apply_day(book, records, mapping, item, replace):
+                changed = True
+        except Conflict as exc:
+            raise Conflict(f"{item.day} {exc}") from exc
+    if not changed:
+        return None
+    tab = batch[0].tab
+    del book["_import"]
+    info = book.create_sheet("_import")
+    info.sheet_state = "hidden"
+    info.append(["month", month])
+    for index, key in enumerate(sorted(records)):
+        title, _, headers, record = records[key]
+        book.move_sheet(title, offset=index-book.sheetnames.index(title))
+        for field, value in record.items():
+            info.append([field, value])
+        for name in headers:
+            info.append(["header", name])
+            info.cell(info.max_row, 2).data_type = "s"
+    book.active = book[tab]
+    return book, month, mapping, records
+
+
+def apply_day(book, records, mapping, item, replace):
+    day, tab, rows, digest = item.day, item.tab, item.rows, item.digest
     old = records.get(day.day)
     if old:
         title, height, headers, record = old
@@ -124,7 +154,7 @@ def prepare(data, day, tab, rows, digest, config, replace):
             require(record["cells"] == checksum(rows))
             # Version 1 needs one verified save to normalize numeric checksums.
             if book["_import"]["B4"].value != "1":
-                return None
+                return False
         else:
             require(replace, "Changed source requires --replace")
         sheet = book[tab]
@@ -147,31 +177,39 @@ def prepare(data, day, tab, rows, digest, config, replace):
     record = dict(date=day.isoformat(), range=sheet.auto_filter.ref, mapping=mapping,
                   source=digest, cells=checksum(rows))
     records[day.day] = (tab, len(rows), rows[0], record)
-    del book["_import"]
-    info = book.create_sheet("_import")
-    info.sheet_state = "hidden"
-    info.append(["month", month])
-    for index, key in enumerate(sorted(records)):
-        title, _, headers, record = records[key]
-        book.move_sheet(title, offset=index-book.sheetnames.index(title))
-        for field, value in record.items():
-            info.append([field, value])
-        for name in headers:
-            info.append(["header", name])
-            info.cell(info.max_row, 2).data_type = "s"
-    book.active = book[tab]
-    return book, month, mapping, records
+    return True
 
 
-def verify(path, prepared, tab, rows, amounts):
-    original, month, mapping, records = prepared
-    book, actual = open_report(path.read_bytes(), month, mapping, None)
-    if actual != records or book.sheetnames != original.sheetnames:
-        raise ValueError("Report structure changed")
-    sums = [Decimal(0)] * len(amounts)
-    for index, row in enumerate(read_range(book[tab], len(rows), len(rows[0]))):
-        if index:
-            for j, i in enumerate(amounts):
-                sums[j] += Decimal(str(row[i]))
-    if sums != totals(rows, amounts):
-        raise ValueError("Totals changed")
+def verify(path, prepared, batch):
+    original, _, _, records = prepared
+    incoming = {item.tab: item for item in batch}
+    book = load_workbook(path, read_only=True)
+    try:
+        if (book.sheetnames != original.sheetnames or book["_import"].sheet_state != "hidden"
+                or list(book["_import"].values) != list(original["_import"].values)):
+            raise ValueError("Report structure changed")
+        for tab, height, headers, record in records.values():
+            sheet = book[tab]
+            if sheet.sheet_state != "visible":
+                raise ValueError("Day hidden")
+            rows = read_range(sheet, height, len(headers))
+            item = incoming.get(tab)
+            if item:
+                # Stream the staged file once, checking every value and its type.
+                sums = [Decimal(0)] * len(item.amounts)
+                for index, (actual, expected) in enumerate(zip(rows, item.rows, strict=True)):
+                    for i in item.amounts if index else ():
+                        if isinstance(actual[i], str):
+                            raise ValueError("Amount became text")
+                        actual[i] = Decimal(str(actual[i]))
+                    if actual != expected:
+                        raise ValueError("Staged values changed")
+                    if index:
+                        for j, i in enumerate(item.amounts):
+                            sums[j] += actual[i]
+                if sums != totals(item.rows, item.amounts):
+                    raise ValueError("Totals changed")
+            elif checksum(rows) != record["cells"]:
+                raise ValueError("Other managed day changed")
+    finally:
+        book.close()

@@ -4,7 +4,7 @@ import re
 import sys
 import time
 import warnings
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,10 @@ from validation import MAX_BYTES
 
 
 class SourceError(Exception):
+    pass
+
+
+class MissingObject(SourceError):
     pass
 
 
@@ -117,8 +121,10 @@ def download(client, params, limit):
                 raise SourceError("AWS session expired") from None
             if code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch") or status == 403:
                 raise SourceError("S3 access denied") from None
-            if code in ("NoSuchKey", "NoSuchBucket", "NotFound") or status == 404:
-                raise SourceError("S3 object or bucket missing") from None
+            if code == "NoSuchBucket":
+                raise SourceError("S3 bucket missing") from None
+            if code in ("NoSuchKey", "NotFound") or status == 404:
+                raise MissingObject("S3 object missing") from None
             if status not in (429, 500, 502, 503, 504) and code not in (
                     "SlowDown", "RequestTimeout", "Throttling"):
                 raise SourceError("S3 request failed") from None
@@ -129,12 +135,17 @@ def download(client, params, limit):
     raise SourceError("S3 retry limit reached")
 
 
-def fetch(config, params, limit, prompt=False):
+@contextmanager
+def connection(config, prompt=False):
     try:
-        with closing(client_for(config, prompt)) as client:
-            return download(client, params, limit)
+        try:
+            client = client_for(config, prompt)
+        except (OSError, ValueError):
+            raise SourceError("AWS connection or configuration failed") from None
+        with closing(client):
+            yield client
     except (ProfileNotFound, NoCredentialsError, PartialCredentialsError,
             CredentialRetrievalError, TokenRetrievalError):
         raise SourceError("AWS profile or credentials unavailable") from None
-    except (BotoCoreError, OSError, ValueError):
+    except BotoCoreError:
         raise SourceError("AWS connection or configuration failed") from None

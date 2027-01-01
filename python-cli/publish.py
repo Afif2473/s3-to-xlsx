@@ -50,12 +50,12 @@ def snapshot(target):
         raise Conflict("Cannot read report") from exc
 
 
-def publish(target, before, prepared, tab, rows, amounts):
+def publish(target, before, prepared, batch):
     with TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / "report.xlsx"
         prepared[0].save(staged)
         try:
-            workbook.verify(staged, prepared, tab, rows, amounts)
+            workbook.verify(staged, prepared, batch)
         except Conflict as exc:
             raise ValueError("Verification failed") from exc
         if before is not None:

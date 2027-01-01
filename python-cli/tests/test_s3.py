@@ -172,3 +172,27 @@ class S3Tests(unittest.TestCase):
             prompt.side_effect = ["demo-id", ""]
             self.invoke(3, "--prompt-aws", "--date", DATE)
             session.assert_not_called()
+
+    def test_month_uses_one_client(self):
+        for n in range(1, 32):
+            day = f"2026-12-{n:02}"
+            self.response(SAMPLE.replace(DATE.encode(), day.encode()), day)
+        clock = Mock(return_value=datetime(2026, 12, 31, 16, tzinfo=timezone.utc))
+        output = self.invoke(0, "--month", "2026-12", "--check", "--prompt-aws", clock=clock)
+        self.assertIn("days=31  rows=62  RevenueMYR=12400.00", output)
+        self.factory.assert_called_once_with(self.settings, True)
+        clock.assert_called_once()
+        self.assertFalse(self.report.parent.exists())
+
+    def test_missing_s3_days(self):
+        for n in range(1, 32):
+            day = f"2026-12-{n:02}"
+            if n in (3, 30):
+                self.stub.add_client_error("get_object", "NoSuchKey", "private response", 404,
+                                           expected_params=self.params(day))
+            else:
+                self.response(SAMPLE.replace(DATE.encode(), day.encode()), day)
+        clock = Mock(return_value=datetime(2027, 1, 1, tzinfo=timezone.utc))
+        result = self.invoke(3, "--month", "2026-12", clock=clock)
+        self.assertIn("2026-12-03, 2026-12-30", result)
+        self.assertFalse(self.report.parent.exists())
