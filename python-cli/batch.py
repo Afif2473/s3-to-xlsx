@@ -65,7 +65,7 @@ def read_batch(args, config, days, requests):
                 missing.append(label)
                 continue
             except s3_source.SourceError as exc:
-                raise s3_source.SourceError(f"{label} {exc}") from None
+                raise type(exc)(f"{label} {exc}") from None
             except (UnicodeError, csv.Error):
                 raise ValueError(f"{label} Invalid UTF-8 or CSV syntax") from None
             except ValueError as exc:
@@ -81,5 +81,7 @@ def read_batch(args, config, days, requests):
             hourly.read_fuel(client, requests, args.csv_dir, *days[-1], files, missing)
     if missing:
         kind = "hourly" if args.hourly else "daily"
-        raise s3_source.SourceError(f"Missing {kind} CSVs: " + ", ".join(missing))
+        failure = s3_source.MissingObject(f"Missing {kind} CSVs: " + ", ".join(missing))
+        failure.missing = missing
+        raise failure
     return batch, files

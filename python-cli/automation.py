@@ -31,6 +31,7 @@ def initialize():
         config = json.loads((ROOT / f"{template}.example.json").read_text(encoding="utf-8-sig"))
         if job != "schedule":
             config["credential_provider"] = "windows"
+            config["retry_minutes"] = 5
         with path.open("x", encoding="utf-8") as stream:
             json.dump(config, stream, indent=2)
         print("Created", path)

@@ -20,11 +20,19 @@ from validation import MAX_BYTES
 
 
 class SourceError(Exception):
-    pass
+    reason = "SOURCE"
 
 
 class MissingObject(SourceError):
-    pass
+    reason = "MISSING"
+
+
+class TemporaryFailure(SourceError):
+    reason = "NETWORK"
+
+
+class AccessFailure(SourceError):
+    reason = "ACCESS"
 
 
 def sales_day(value, config, clock):
@@ -95,7 +103,7 @@ def client_for(config, prompt=False):
         try:
             key, secret = read_automation_keys()
         except (OSError, ValueError):
-            raise SourceError("Check the S3ExcelPython/Automation entry in Windows Credential Manager") from None
+            raise AccessFailure("Check the S3ExcelPython/Automation entry in Windows Credential Manager") from None
         session = boto3.Session(aws_access_key_id=key, aws_secret_access_key=secret)
     elif provider == "aws":
         session = boto3.Session(profile_name=config.get("aws_profile"))
@@ -133,9 +141,9 @@ def download(client, params, limit):
             code = exc.response.get("Error", {}).get("Code")
             status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
             if code in ("ExpiredToken", "ExpiredTokenException", "RequestExpired"):
-                raise SourceError("AWS session expired") from None
+                raise AccessFailure("AWS session expired") from None
             if code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch") or status == 403:
-                raise SourceError("S3 access denied") from None
+                raise AccessFailure("S3 access denied") from None
             if code == "NoSuchBucket":
                 raise SourceError("S3 bucket missing") from None
             if code in ("NoSuchKey", "NotFound") or status == 404:
@@ -147,7 +155,7 @@ def download(client, params, limit):
             pass
         if attempt < 2:
             time.sleep(0.25 * 2**attempt)
-    raise SourceError("S3 retry limit reached")
+    raise TemporaryFailure("S3 retry limit reached")
 
 
 @contextmanager
@@ -161,6 +169,6 @@ def connection(config, prompt=False):
             yield client
     except (ProfileNotFound, NoCredentialsError, PartialCredentialsError,
             CredentialRetrievalError, TokenRetrievalError):
-        raise SourceError("AWS profile or credentials unavailable") from None
+        raise AccessFailure("AWS profile or credentials unavailable") from None
     except BotoCoreError:
         raise SourceError("AWS connection or configuration failed") from None

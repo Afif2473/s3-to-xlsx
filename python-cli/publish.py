@@ -10,19 +10,23 @@ import workbook
 from workbook import Conflict
 
 
+class ReportBusy(Conflict):
+    pass
+
+
 @contextmanager
 def report_lock(target, check):
     lock = target.with_suffix(".xlsx.lock")
     if check:
         if lock.exists():
-            raise Conflict("Report busy")
+            raise ReportBusy("Report busy")
         yield
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
         handle = lock.open("xb")
     except FileExistsError as exc:
-        raise Conflict("Report busy") from exc
+        raise ReportBusy("Report busy") from exc
     try:
         with handle:
             yield
@@ -31,7 +35,9 @@ def report_lock(target, check):
 
 
 def snapshot(target):
-    if target.with_name("~$" + target.name).exists() or target.is_symlink():
+    if target.with_name("~$" + target.name).exists():
+        raise ReportBusy("Close the report before importing")
+    if target.is_symlink():
         raise Conflict("Close Excel and use a regular local file")
     try:
         if not target.exists():
@@ -43,7 +49,7 @@ def snapshot(target):
             create.restype = ctypes.c_void_p
             handle = create(str(target), 0x80000000, 0, None, 3, 0, None)
             if handle == ctypes.c_void_p(-1).value:
-                raise Conflict("Close the report before importing")
+                raise ReportBusy("Close the report before importing")
             kernel.CloseHandle(ctypes.c_void_p(handle))
         return target.read_bytes()
     except OSError as exc:

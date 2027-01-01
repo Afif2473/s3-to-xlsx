@@ -4,7 +4,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from publish import publish, report_lock, snapshot
+from publish import ReportBusy, publish, report_lock, snapshot
 import hourly
 import s3_source
 from batch import dates, read_batch, tab_name
@@ -40,7 +40,7 @@ def error(code, message):
     return code
 
 
-def main(argv=None, clock=None):
+def main(argv=None, clock=None, diagnostics=None):
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--csv", type=Path, help="Local CSV instead of S3. Requires --date")
     parser.add_argument("--date", help="YYYY-MM-DD, defaults to yesterday for S3")
@@ -82,6 +82,10 @@ def main(argv=None, clock=None):
     try:
         batch, files = read_batch(args, config, slots, requests)
     except s3_source.SourceError as exc:
+        if diagnostics is not None:
+            diagnostics["reason"] = exc.reason
+            if isinstance(exc, s3_source.MissingObject):
+                diagnostics["missing"] = getattr(exc, "missing", [str(period)])
         return error(3, str(exc))
     except OSError:
         return error(3, "Cannot read CSV")
@@ -110,6 +114,8 @@ def main(argv=None, clock=None):
                     publish(target, before, prepared, batch)
                     status = "SAVED"
     except Conflict as exc:
+        if diagnostics is not None and isinstance(exc, ReportBusy):
+            diagnostics["reason"] = "LOCKED"
         return error(5, f"CONFLICT  {period}  {target}  {scope}  {exc}")
     except Exception:
         return error(6, "Report save or verification failed")
