@@ -1,0 +1,8 @@
+{
+  "output_dir": "reports",
+  "date_column": "SaleDate",
+  "text_columns": ["StationID"],
+  "decimal_columns": ["RevenueMYR"],
+  "workbook_pattern": "{MMMM} {yyyy}.xlsx",
+  "sheet_pattern": "{dd}"
+}

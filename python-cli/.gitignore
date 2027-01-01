@@ -1,0 +1,10 @@
+*
+!/.gitignore
+!/*.py
+!/README.md
+!/requirements.txt
+!/config.example.json
+!/samples/
+!/samples/day.csv
+!/tests/
+!/tests/test_daily.py
