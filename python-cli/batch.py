@@ -6,7 +6,7 @@ from datetime import date
 
 import hourly
 import s3_source
-from validation import parse_daily, read_daily, require
+from validation import OUTLET_COLUMNS, check_daily_name, parse_daily, read_daily, require
 
 
 @dataclass
@@ -52,9 +52,11 @@ def read_batch(args, config, days, requests):
                     name = hourly.filename(day, hour)
                     raw = hourly.read_source(client, requests, args.csv_dir, name)
                     files[name] = raw
-                    parsed = parse_daily(raw, day, config)
-                    hourly.validate(parsed[0], config["time_column"], hour)
+                    parsed = parse_daily(raw, day, config, hour=hour)
+                    if set(parsed[0][0]) != OUTLET_COLUMNS:
+                        hourly.validate(parsed[0], config["time_column"], hour)
                 elif requests:
+                    check_daily_name(requests[day][0]["Key"].rsplit("/", 1)[-1])
                     parsed = parse_daily(s3_source.download(client, *requests[day]), day, config)
                 else:
                     path = args.csv or args.csv_dir / f"dailysales_{day}_{day}.csv"

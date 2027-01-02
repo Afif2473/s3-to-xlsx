@@ -43,7 +43,8 @@ def generate(upload, settings, day):
 def prepare(folder, now):
     config = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8-sig"))
     source = json.loads((automation.SETTINGS / "daily.json").read_text(encoding="utf-8-sig"))
-    for field in ("bucket", "region", "timezone", "aws_profile", "credential_provider"):
+    config["aws_profile"] = source.get("aws_profile")
+    for field in ("bucket", "region", "timezone", "credential_provider"):
         config[field] = source[field]
     today = now.astimezone(ZoneInfo(config["timezone"])).date()
     prefix = f"vendor-trial-{uuid4().hex[:10]}"

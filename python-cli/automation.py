@@ -21,7 +21,7 @@ PYTHON = ROOT / ".venv/Scripts/pythonw.exe"
 SETTINGS = ROOT / "automation"
 
 
-def initialize():
+def initialize(outlet=False):
     SETTINGS.mkdir(exist_ok=True)
     for job in ("schedule", "daily", "hourly"):
         path = SETTINGS / f"{job}.json"
@@ -30,6 +30,11 @@ def initialize():
         template = "schedule" if job == "schedule" else "config"
         config = json.loads((ROOT / f"{template}.example.json").read_text(encoding="utf-8-sig"))
         if job != "schedule":
+            if outlet:
+                fields = ["region", "bucket", "timezone", "output_dir"]
+                fields += (["prefix", "live_daily"] if job == "daily" else
+                           ["hourly_prefix", "dipping_prefix", "receiving_prefix"])
+                config = {k: config[k] for k in fields}
             config["credential_provider"] = "windows"
             config["retry_minutes"] = 5
         with path.open("x", encoding="utf-8") as stream:
@@ -174,11 +179,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["init", "test", "install", "status", "apply", "enable", "disable", "remove"])
     parser.add_argument("--job", choices=["hourly", "daily", "both"], default="both")
+    parser.add_argument("--outlet", action="store_true", help="Initialize compact outlet sales settings")
     args = parser.parse_args()
+    if args.outlet and args.action != "init":
+        parser.error("--outlet is only available for init")
     if os.name != "nt":
         parser.error("Windows Task Scheduler required")
     if args.action == "init":
-        initialize()
+        initialize(args.outlet)
         return
     sid = current_sid()
     for job in (["hourly", "daily"] if args.job == "both" else [args.job]):

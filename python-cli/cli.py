@@ -8,6 +8,7 @@ from publish import ReportBusy, publish, report_lock, snapshot
 import hourly
 import s3_source
 from batch import dates, read_batch, tab_name
+from validation import load_config
 from workbook import Conflict, prepare, totals
 
 MONTHS = ("January February March April May June July August September October "
@@ -61,24 +62,34 @@ def main(argv=None, clock=None, diagnostics=None):
             or (args.csv and args.date is None) or (args.csv_dir and args.month is None and not args.hourly)
             or (args.prompt_aws and local)):
         return error(2, "Conflicting input or period options. See --help")
+    hint = "Check the configuration file path and JSON settings"
     try:
-        config = json.loads(args.config.read_text(encoding="utf-8-sig"))
+        config = load_config(args.config)
+        hint = "Check timezone, reporting date and completed period"
+        route_hint = "Check output_dir, workbook_pattern, sheet_pattern and column settings"
         if args.hourly:
+            hint += " or hourly time_column and decimal_columns"
             day, cutoff = hourly.window(args, config, clock)
+            hint = route_hint
             base, _, _ = route(args.config, day, config)
             target = base.parent / "hourly" / f"{day}_{cutoff:02}" / f"Sales_{day}_{cutoff:02}.xlsx"
             slots = [(day, hour) for hour in range(cutoff + 1)]
+            hint = "Check bucket, region, hourly_prefix, dipping_prefix, receiving_prefix and max_bytes"
             requests = {} if local else hourly.requests(config, day, cutoff)
             period, scope = day, f"hours={cutoff+1} through={cutoff:02}"
         else:
             days = dates(args, config, clock)
+            hint = route_hint
             target, alternate, tab = route(args.config, days[0], config)
             slots = [(day, None) for day in days]
+            hint = "Check bucket, region, prefix, key_pattern, aws_profile and max_bytes"
             requests = {} if local else {day: s3_source.request(config, day) for day in days}
             period = args.month or days[0]
             scope = f"days={len(days)}" if args.month else f"sheet={tab}"
+    except json.JSONDecodeError as exc:
+        return error(2, f"Invalid configuration JSON at line {exc.lineno}, column {exc.colno}")
     except (ValueError, OSError, KeyError, TypeError, OverflowError):
-        return error(2, "Check configuration and date or completed month")
+        return error(2, hint)
     try:
         batch, files = read_batch(args, config, slots, requests)
     except s3_source.SourceError as exc:

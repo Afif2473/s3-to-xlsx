@@ -2,6 +2,8 @@
 !/.gitignore
 !/*.py
 !/README.md
+!/SETUP.md
+!/tests/test_outlet.py
 !/DEPLOYMENT.md
 !/wheelhouse.sha256
 !/tests/test_package.py

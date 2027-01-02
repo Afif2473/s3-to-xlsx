@@ -7,13 +7,15 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from validation import load_config
+
 RETRYABLE = {"MISSING", "NETWORK", "LOCKED"}
 MAX_PERIODS = 6
 MAX_ATTEMPTS = 6
 
 
 def settings(job, path):
-    config = json.loads(path.read_text(encoding="utf-8-sig"))
+    config = load_config(path)
     keys = ["bucket", "region", "timezone", "output_dir", "date_column",
             "text_columns", "decimal_columns"]
     if job == "hourly":
@@ -21,6 +23,8 @@ def settings(job, path):
     else:
         keys += ["prefix", "key_pattern", "sheet_pattern", "workbook_pattern"]
     identity = [job, path.name, *[config[key] for key in keys]]
+    if config.get("_outlet_only"):
+        identity.append("outlet-v1")
     scope = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     minutes = config.get("retry_minutes", 5)
     if type(minutes) is not int or not 0 <= minutes <= 15:

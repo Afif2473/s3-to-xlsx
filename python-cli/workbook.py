@@ -1,6 +1,6 @@
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
@@ -8,6 +8,8 @@ from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils import get_column_letter
+
+from validation import OUTLET_COLUMNS, VOLUMES
 
 
 class Conflict(Exception):
@@ -31,6 +33,8 @@ def checksum(rows, legacy=False):
             kind = "s" if isinstance(value, str) else "n"
             if value is None:
                 text = None
+            elif isinstance(value, datetime):
+                kind, text = "d", value.isoformat()
             elif legacy or kind == "s":
                 text = str(value)
             else:
@@ -49,7 +53,7 @@ def read_range(sheet, height, width):
     require(2 <= height <= 1048574 and 1 <= width <= 256 and (height-1)*width <= 4000000)
     for row in sheet.iter_rows(max_row=height, max_col=width):
         for cell in row:
-            require(cell.data_type in ("s", "n"), "Managed cell type changed")
+            require(cell.data_type in ("s", "n", "d"), "Managed cell type changed")
         yield [cell.value for cell in row]
 
 
@@ -129,6 +133,8 @@ def prepare(data, batch, config, replace):
     if hourly:
         schema.append(config["time_column"])
         mapping = "hourly-1-" + sha256(json.dumps(schema).encode()).hexdigest()
+    if set(batch[0].rows[0]) == OUTLET_COLUMNS:
+        mapping = "hourly-outlet-1" if hourly else "outlet-1"
     book, records = open_report(data, month, mapping, {item.day: item for item in batch})
     if hourly and data is not None:
         require(set(records) == {item.hour for item in batch}, "Wrong hourly coverage")
@@ -185,7 +191,17 @@ def apply_day(book, records, mapping, item, replace):
             cell.value = value
             if isinstance(value, str):
                 cell.data_type = "s"
-            cell.number_format = "0.00" if isinstance(value, Decimal) else "@"
+            if isinstance(value, datetime):
+                cell.number_format = "yyyy-mm-dd hh:mm:ss"
+            elif isinstance(value, Decimal):
+                cell.number_format = "0.000" if rows[0][c-1] in VOLUMES and mapping.endswith("outlet-1") else "0.00"
+            elif isinstance(value, int):
+                cell.number_format = "0"
+            else:
+                cell.number_format = "@"
+    if mapping.endswith("outlet-1"):
+        for name in ("start_date", "end_date"):
+            sheet.column_dimensions[get_column_letter(rows[0].index(name)+1)].width = 22
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = area(len(rows), len(rows[0]))
     record = dict(date=day.isoformat(), range=sheet.auto_filter.ref, mapping=mapping,
@@ -214,10 +230,11 @@ def verify(path, prepared, batch):
                 # Stream the staged file once, checking every value and its type.
                 sums = [Decimal(0)] * len(item.amounts)
                 for index, (actual, expected) in enumerate(zip(rows, item.rows, strict=True)):
-                    for i in item.amounts if index else ():
-                        if isinstance(actual[i], str):
-                            raise ValueError("Amount became text")
-                        actual[i] = Decimal(str(actual[i]))
+                    for i, value in enumerate(expected):
+                        if isinstance(value, Decimal):
+                            if not isinstance(actual[i], (float, int)):
+                                raise ValueError("Numeric data changed type")
+                            actual[i] = Decimal(str(actual[i]))
                     if actual != expected:
                         raise ValueError("Staged values changed")
                     if index:
