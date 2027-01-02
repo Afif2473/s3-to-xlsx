@@ -56,6 +56,8 @@ $python = ".\.venv\Scripts\python.exe"
 & $python automation.py test
 ```
 
+For the [20-column outlet format](README.md#outlet-sales), use
+`automation.py init --outlet` instead of plain init on a new installation.
 Init creates missing local settings only. Test briefly registers two uniquely
 named tasks, launches both with synthetic local inputs, checks each workbook
 was saved and removes the temporary tasks. Expect two passed messages.
@@ -85,7 +87,8 @@ task arguments, logs or the repository.
 ## Verify the sources
 
 Edit automation/daily.json and automation/hourly.json separately. Set the
-bucket, region, prefixes, timezone, column names and private output folder.
+bucket, region, prefixes, timezone and private output folder. Only generic
+sales exports require column configuration.
 Relative output paths start in automation. Keep the [hourly](HOURLY.md)
 prefixes separate from the daily prefix. On a fresh install, replace the
 example bucket. For the prior synthetic S3 test use the hourly-pilot/ prefix

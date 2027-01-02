@@ -41,7 +41,8 @@ Copy config.example.json to a private config.hourly.json. Set the bucket,
 region, output_dir and timezone. Confirm hourly_prefix, dipping_prefix and
 receiving_prefix against the actual bucket. The VBA sets ap-southeast-1
 while the daily sample config uses ap-southeast-2. Verify before connecting.
-The configured sales columns must match the hourly CSV, with ISO dates
+The [20-column outlet format](README.md#outlet-sales) uses both local timestamps
+for hour validation. Generic exports use configured sales columns, ISO dates
 and time_column containing local HH:MM:SS. Keep credentials out of files.
 
 ```powershell

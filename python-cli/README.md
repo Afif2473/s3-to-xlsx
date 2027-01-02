@@ -1,6 +1,7 @@
 # Sales imports from S3 or local CSVs
 
-For a fresh Windows installation, follow the [deployment guide](DEPLOYMENT.md).
+For the 17-file analyst package, follow the [seven-step setup guide](SETUP.md).
+For the full Windows pilot package, follow the [deployment guide](DEPLOYMENT.md).
 For hourly sales, dipping and receiving, see the [hourly workflow](HOURLY.md).
 For unattended Windows runs, see [automation setup and testing](AUTOMATION.md).
 Use the [manual acceptance checklist](MANUAL_TESTS.md) to test Excel, recovery
@@ -68,6 +69,29 @@ Use --config to select another JSON file. Relative output paths start at
 that file's directory. CSV paths start at the working directory. Supported
 workbook patterns are {MMMM} {yyyy}.xlsx and Sales-{yyyy}-{MM}.xlsx.
 Choose {dd} or {d} for day tabs. Keep one naming convention per directory.
+
+### Outlet sales
+
+Use `automation.py init --outlet` for compact job settings. The importer also
+recognizes the exact 20-column outlet header with existing full configurations.
+No manual column mapping is needed. Keep the original complete daily export
+separate from the hourly files. A known hourly filename is rejected as daily.
+
+| Columns | Rules |
+| --- | --- |
+| outlet_id, site_id, station | Literal text. Only outlet_id must be populated. |
+| start_date, end_date | Ordered local YYYY-MM-DD HH:MM:SS values within the requested day and, for hourly imports, hour. Daily also accepts paired YYYY-MM-DD values at midnight. Both may be empty only when every activity field is zero. |
+| txn_ron95, txn_ron97, txn_dd, txn_de, txn_cstore, qty_cstore | Whole numbers up to 15 digits |
+| amt_ron95, amt_ron97, amt_dd, amt_de, amt_cstore | Amounts with up to two decimal places |
+| vol_ron95, vol_ron97, vol_dd, vol_de | Volumes with up to three decimal places and 12 integer digits |
+
+All 20 columns are required. Order is preserved. Missing numeric values,
+overprecision and malformed timestamps stop the batch. Dates are Excel date/time
+cells. Only the five amounts contribute to the displayed monetary totals.
+Keep a separate workbook for each schema. Changing to compact settings starts
+a separate recovery history. Resolve outstanding old periods before switching.
+
+### Generic sales
 
 Supply a UTF-8 CSV with unique headers and an explicit YYYY-MM-DD date.
 All configured fields are required. Every date must match exactly.
@@ -272,4 +296,7 @@ the fresh import. Larger inputs and updates to populated months may need more.
 The hourly pilot passed the expanded 36-test suite. Desktop Excel verified the
 22-hour synthetic snapshot. Synthetic S3 trials covered scheduled daily and
 hourly retrieval, live daily Excel insertion and delayed receiving recovery.
-Live full-month S3 backfill, company feeds and templates remain unverified.
+An hourly outlet CSV passed an in-memory workbook round trip. Daily outlet
+files and live Excel insertion were tested with synthetic data. Company daily
+and fuel files, company S3 access, full-month S3 backfill and templates remain
+unverified.
